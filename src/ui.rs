@@ -34,7 +34,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pactwire v0.2.0 — Zero-Trust E2E Agent Workbench</title>
+<title>Pactwire v0.3.0 — Zero-Trust E2E Agent Workbench</title>
 <style>
   :root { --bg:#070d17; --card:#0f172a; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --green:#10b981; --blue:#38bdf8; --amber:#f59e0b; --red:#ef4444; }
   * { box-sizing: border-box; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
@@ -66,8 +66,8 @@ const INDEX_HTML: &str = r#"<!doctype html>
 <body>
   <header>
     <div>
-      <h1>Pactwire v0.2.0 — Live Zero-Trust Agent Workbench</h1>
-      <div class="sub">Zeroize X25519 + Ed25519 + HKDF Ratchet + Uniform Bucket Padding + Multi-Turn DLP + Bilateral OOB Signoff</div>
+      <h1>Pactwire v0.3.0 — Live Zero-Trust Agent Workbench</h1>
+      <div class="sub">Zeroize X25519 Double Ratchet + 528B Bucket Padding + Multi-Turn DLP + WebAuthn P-256 &amp; OOB Signoff</div>
     </div>
     <div id="status-bar" class="status-bar">Ready</div>
   </header>

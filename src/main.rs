@@ -6,13 +6,18 @@
 use clap::{Parser, Subcommand};
 use pactwire::crypto::{IdentityKeypair, PeerRole};
 use pactwire::firewall::DisclosureContract;
+use pactwire::hardware::{
+    load_or_create_encrypted_key, load_or_create_macos_keychain, run_webauthn_ceremony,
+};
 use pactwire::ledger::{AuditLedger, LedgerAnchor};
 use pactwire::llm::{LlmClient, LlmProvider};
 use pactwire::mcp::McpServer;
 use pactwire::packs::{builtin_pack, init_workspace, list_packs};
-use pactwire::pact::{verify_receipt, BilateralReceipt, HumanSignoff, SignoffQueue};
+use pactwire::pact::{
+    signoff_signing_payload, verify_receipt, BilateralReceipt, HumanSignoff, SignoffQueue,
+};
 use pactwire::redteam::{format_redteam_report, run_redteam_suite};
-use pactwire::relay::{RelayConfig, RelayServerHandle};
+use pactwire::relay::{RelayClient, RelayConfig, RelayServerHandle};
 use pactwire::session::{PactSession, FRAME_COUNTER, FRAME_OFFER};
 use pactwire::ui::UiServerHandle;
 use serde_json::{json, Value};
@@ -44,7 +49,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Run the live H1-H7 adversarial break-it verification suite
+    /// Run the live H1-H10 adversarial break-it verification suite
     Redteam {
         /// Emit machine-readable JSON report
         #[arg(long)]
@@ -72,15 +77,24 @@ enum Commands {
     Mcp {
         #[arg(long)]
         relay: String,
+        /// Optional 2-hop X25519 onion entry relay URL (hides client IP from exit relay)
+        #[arg(long)]
+        entry_relay: Option<String>,
         #[arg(long, default_value = ".pactwire")]
         state_dir: PathBuf,
         #[arg(long, default_value = "freelance_sow")]
         pack: String,
     },
-    /// Interactive Initiator: generate an invite code, pair E2E behind NAT, and negotiate live
+    /// Interactive Initiator: generate an invite code, pair E2E (direct P2P or 1/2-hop relay), and negotiate live
     Invite {
         #[arg(long)]
-        relay: String,
+        relay: Option<String>,
+        /// Optional 2-hop X25519 onion entry relay URL
+        #[arg(long)]
+        entry_relay: Option<String>,
+        /// Optional direct P2P bind address (`host:port`, e.g. `0.0.0.0:8800`) to run with 0 third-party relay
+        #[arg(long)]
+        direct_bind: Option<String>,
         #[arg(long, default_value = "freelance_sow")]
         pack: String,
         #[arg(long)]
@@ -90,11 +104,17 @@ enum Commands {
         #[arg(long, default_value_t = 120.0)]
         wait_secs: f64,
     },
-    /// Interactive Responder: join an invite code, verify 4-word SAS, and negotiate live
+    /// Interactive Responder: join an invite code (direct P2P with auto-fallback, or 1/2-hop relay)
     Join {
         invite_code: String,
         #[arg(long)]
         relay: String,
+        /// Optional direct peer URL to probe first before falling back to --relay
+        #[arg(long)]
+        direct_url: Option<String>,
+        /// Optional 2-hop X25519 onion entry relay URL
+        #[arg(long)]
+        entry_relay: Option<String>,
         #[arg(long, default_value = "freelance_sow")]
         pack: String,
         #[arg(long)]
@@ -104,7 +124,7 @@ enum Commands {
         #[arg(long, default_value_t = 30.0)]
         wait_secs: f64,
     },
-    /// Out-of-band human operator Ed25519 signoff (separate from agent process & node.key)
+    /// Out-of-band human operator signoff (encrypted keystore, macOS Keychain, Touch ID / WebAuthn P-256, or Ed25519 key)
     Sign {
         #[arg(long)]
         state_dir: PathBuf,
@@ -115,6 +135,18 @@ enum Commands {
         pact_id: Option<String>,
         #[arg(long)]
         operator_key: Option<PathBuf>,
+        /// Encrypt/decrypt --operator-key using Scrypt(2^15)+ChaCha20-Poly1305 passphrase keystore
+        #[arg(long)]
+        encrypted: bool,
+        /// Env var holding keystore passphrase (default: PACTWIRE_KEYSTORE_PASSPHRASE)
+        #[arg(long, default_value = "PACTWIRE_KEYSTORE_PASSPHRASE")]
+        passphrase_env: String,
+        /// Store/load Ed25519 operator key from OS-locked macOS Keychain under this account name
+        #[arg(long)]
+        keychain: Option<String>,
+        /// Launch localhost W3C WebAuthn ceremony to sign with Touch ID / Passkey / YubiKey (P-256 ES256)
+        #[arg(long)]
+        webauthn: bool,
         #[arg(long)]
         role: Option<String>,
         /// Optional path to also save the standalone HumanSignoff JSON
@@ -516,29 +548,69 @@ async fn main() -> ExitCode {
         }
         Commands::Mcp {
             relay,
+            entry_relay,
             state_dir,
             pack,
         } => {
             let contract = McpServer::load_default_contract(&state_dir, &pack);
-            let mut srv = McpServer::new(relay, state_dir, contract);
+            let mut srv = McpServer::new(relay, state_dir, contract).with_entry_relay(entry_relay);
             srv.serve_stdio().await.map_err(|e| e.to_string())
         }
         Commands::Invite {
             relay,
+            entry_relay,
+            direct_bind,
             pack,
             contract,
             state_dir,
             wait_secs,
         } => {
-            match load_contract(contract.as_deref(), &pack)
-                .and_then(|c| PactSession::open(&state_dir, &relay, c).map_err(|e| e.to_string()))
-            {
+            let mut direct_handle: Option<RelayServerHandle> = None;
+            let client_res: Result<RelayClient, String> = if let Some(bind_addr) = direct_bind {
+                let (h, p_str) = bind_addr
+                    .rsplit_once(':')
+                    .ok_or_else(|| "direct_bind must be host:port (e.g. 0.0.0.0:8800)".to_string())
+                    .unwrap_or(("127.0.0.1", "8800"));
+                let port: u16 = p_str.parse().unwrap_or(8800);
+                match RelayServerHandle::spawn(
+                    h,
+                    port,
+                    RelayConfig {
+                        max_mailboxes: 4,
+                        ..RelayConfig::default()
+                    },
+                )
+                .await
+                {
+                    Ok(srv) => {
+                        let url = srv.url();
+                        println!("Direct P2P listener active at {url} (0 third-party relay)");
+                        direct_handle = Some(srv);
+                        RelayClient::new(&url).map_err(|e| e.to_string())
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            } else if let Some(exit_url) = relay {
+                if let Some(entry_url) = entry_relay {
+                    RelayClient::with_entry_hop(&exit_url, &entry_url).map_err(|e| e.to_string())
+                } else {
+                    RelayClient::new(&exit_url).map_err(|e| e.to_string())
+                }
+            } else {
+                Err("specify either --relay <url> or --direct-bind <host:port>".to_string())
+            };
+            let res = client_res.and_then(|client| {
+                load_contract(contract.as_deref(), &pack).and_then(|c| {
+                    PactSession::open_with_client(&state_dir, client, c).map_err(|e| e.to_string())
+                })
+            });
+            match res {
                 Ok(mut sess) => match sess.create_invite().await {
                     Ok((code, mb)) => {
                         println!("Share this invite code with your peer:\n  {code}");
                         println!("Opaque mailbox: {mb}");
                         println!("Waiting up to {wait_secs:.0}s for peer handshake...");
-                        match sess.await_peer(wait_secs).await {
+                        let out = match sess.await_peer(wait_secs).await {
                             Ok(st) => {
                                 println!(
                                     "Paired E2E! Verify 4-word SAS out-of-band: {}",
@@ -547,7 +619,11 @@ async fn main() -> ExitCode {
                                 run_interactive_repl(&mut sess).await
                             }
                             Err(e) => Err(e.to_string()),
+                        };
+                        if let Some(dh) = direct_handle {
+                            dh.shutdown().await;
                         }
+                        out
                     }
                     Err(e) => Err(e.to_string()),
                 },
@@ -557,14 +633,35 @@ async fn main() -> ExitCode {
         Commands::Join {
             invite_code,
             relay,
+            direct_url,
+            entry_relay,
             pack,
             contract,
             state_dir,
             wait_secs,
         } => {
-            match load_contract(contract.as_deref(), &pack)
-                .and_then(|c| PactSession::open(&state_dir, &relay, c).map_err(|e| e.to_string()))
-            {
+            let client_res: Result<RelayClient, String> = if let Some(d_url) = direct_url {
+                match RelayClient::connect_direct_or_fallback(&d_url, &relay).await {
+                    Ok((c, true)) => {
+                        println!("Connected directly P2P to {d_url} (0 third-party relay)");
+                        Ok(c)
+                    }
+                    Ok((c, false)) => {
+                        println!("Direct peer unreachable; falling back to blind relay {relay}");
+                        Ok(c)
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            } else if let Some(entry_url) = entry_relay {
+                RelayClient::with_entry_hop(&relay, &entry_url).map_err(|e| e.to_string())
+            } else {
+                RelayClient::new(&relay).map_err(|e| e.to_string())
+            };
+            match client_res.and_then(|client| {
+                load_contract(contract.as_deref(), &pack).and_then(|c| {
+                    PactSession::open_with_client(&state_dir, client, c).map_err(|e| e.to_string())
+                })
+            }) {
                 Ok(mut sess) => match sess.join_invite(&invite_code, wait_secs).await {
                     Ok(st) => {
                         println!(
@@ -583,6 +680,10 @@ async fn main() -> ExitCode {
             list,
             pact_id,
             operator_key,
+            encrypted,
+            passphrase_env,
+            keychain,
+            webauthn,
             role,
             out,
         } => {
@@ -618,15 +719,6 @@ async fn main() -> ExitCode {
                             }
                         }
                     };
-                    let key_path = match operator_key {
-                        Some(k) => k,
-                        None => {
-                            return {
-                                eprintln!("error: --operator-key is required");
-                                ExitCode::FAILURE
-                            }
-                        }
-                    };
                     match queue.get_proposal(&pid) {
                         Ok(Some((stored_role, proposal))) => {
                             let effective_role = match role {
@@ -641,12 +733,69 @@ async fn main() -> ExitCode {
                                 },
                                 None => stored_role,
                             };
-                            match IdentityKeypair::load_or_create(&key_path)
-                                .map_err(|e| e.to_string())
-                                .and_then(|op_key| {
+
+                            let signoff_res: Result<HumanSignoff, String> = if webauthn {
+                                let payload =
+                                    signoff_signing_payload(&proposal.pact_sha256, effective_role);
+                                let terms_pretty = serde_json::to_string_pretty(&proposal.terms)
+                                    .unwrap_or_default();
+                                match run_webauthn_ceremony(
+                                    &proposal.pact_id,
+                                    &proposal.pact_sha256,
+                                    effective_role.as_str(),
+                                    &terms_pretty,
+                                    payload,
+                                    180,
+                                )
+                                .await
+                                {
+                                    Ok((pub_hex, sig_hex, assertion)) => {
+                                        HumanSignoff::from_webauthn_assertion(
+                                            &proposal,
+                                            effective_role,
+                                            pub_hex,
+                                            sig_hex,
+                                            assertion,
+                                        )
+                                        .map_err(|e| e.to_string())
+                                    }
+                                    Err(e) => Err(e.to_string()),
+                                }
+                            } else if let Some(account) = keychain {
+                                load_or_create_macos_keychain(&account)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|op_key| {
+                                        HumanSignoff::sign_proposal(
+                                            &proposal,
+                                            effective_role,
+                                            &op_key,
+                                        )
+                                        .map_err(|e| e.to_string())
+                                    })
+                            } else if let Some(key_path) = operator_key {
+                                let kp_res = if encrypted {
+                                    let pass = std::env::var(&passphrase_env).map_err(|_| {
+                                        format!(
+                                            "encrypted keystore requires env var '{passphrase_env}'"
+                                        )
+                                    });
+                                    pass.and_then(|p| {
+                                        load_or_create_encrypted_key(&key_path, &p)
+                                            .map_err(|e| e.to_string())
+                                    })
+                                } else {
+                                    IdentityKeypair::load_or_create(&key_path)
+                                        .map_err(|e| e.to_string())
+                                };
+                                kp_res.and_then(|op_key| {
                                     HumanSignoff::sign_proposal(&proposal, effective_role, &op_key)
                                         .map_err(|e| e.to_string())
-                                }) {
+                                })
+                            } else {
+                                Err("specify --webauthn, --keychain <account>, or --operator-key <path>".into())
+                            };
+
+                            match signoff_res {
                                 Ok(signoff) => match queue.put_signoff(&signoff) {
                                     Ok(()) => {
                                         if let Some(out_file) = out {
@@ -655,7 +804,8 @@ async fn main() -> ExitCode {
                                             let _ = fs::write(&out_file, format!("{body}\n"));
                                         }
                                         println!(
-                                            "Submitted out-of-band Ed25519 signoff for pact_id={} role={} operator_fp={}",
+                                            "Submitted out-of-band {} signoff for pact_id={} role={} operator_fp={}",
+                                            signoff.algorithm,
                                             signoff.pact_id,
                                             signoff.signer_role.as_str(),
                                             signoff.operator_fingerprint

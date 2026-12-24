@@ -9,6 +9,7 @@
 use crate::firewall::DisclosureContract;
 use crate::packs::builtin_pack;
 use crate::pact::{verify_receipt, BilateralReceipt};
+use crate::relay::RelayClient;
 use crate::session::{PactSession, SessionError};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
 pub struct McpServer {
     relay_url: String,
+    entry_relay_url: Option<String>,
     state_dir: PathBuf,
     default_contract: DisclosureContract,
     session: Option<PactSession>,
@@ -31,9 +33,23 @@ impl McpServer {
     ) -> Self {
         Self {
             relay_url,
+            entry_relay_url: None,
             state_dir,
             default_contract,
             session: None,
+        }
+    }
+
+    pub fn with_entry_relay(mut self, entry_relay_url: Option<String>) -> Self {
+        self.entry_relay_url = entry_relay_url;
+        self
+    }
+
+    fn build_relay_client(&self) -> Result<RelayClient, String> {
+        if let Some(entry) = self.entry_relay_url.as_deref() {
+            RelayClient::with_entry_hop(&self.relay_url, entry).map_err(|e| e.to_string())
+        } else {
+            RelayClient::new(&self.relay_url).map_err(|e| e.to_string())
         }
     }
 
@@ -237,10 +253,15 @@ impl McpServer {
                     Ok(c) => c,
                     Err(e) => return Self::tool_result(json!({"error": e}), true),
                 };
-                let mut sess = match PactSession::open(&self.state_dir, &self.relay_url, contract) {
-                    Ok(s) => s,
-                    Err(e) => return Self::tool_result(json!({"error": e.to_string()}), true),
+                let client = match self.build_relay_client() {
+                    Ok(c) => c,
+                    Err(e) => return Self::tool_result(json!({"error": e}), true),
                 };
+                let mut sess =
+                    match PactSession::open_with_client(&self.state_dir, client, contract) {
+                        Ok(s) => s,
+                        Err(e) => return Self::tool_result(json!({"error": e.to_string()}), true),
+                    };
                 match sess.create_invite().await {
                     Ok((invite_code, mailbox_id)) => {
                         let status = sess.status();
@@ -269,10 +290,15 @@ impl McpServer {
                     Ok(c) => c,
                     Err(e) => return Self::tool_result(json!({"error": e}), true),
                 };
-                let mut sess = match PactSession::open(&self.state_dir, &self.relay_url, contract) {
-                    Ok(s) => s,
-                    Err(e) => return Self::tool_result(json!({"error": e.to_string()}), true),
+                let client = match self.build_relay_client() {
+                    Ok(c) => c,
+                    Err(e) => return Self::tool_result(json!({"error": e}), true),
                 };
+                let mut sess =
+                    match PactSession::open_with_client(&self.state_dir, client, contract) {
+                        Ok(s) => s,
+                        Err(e) => return Self::tool_result(json!({"error": e.to_string()}), true),
+                    };
                 match sess.join_invite(code, wait_secs).await {
                     Ok(status) => {
                         self.session = Some(sess);
