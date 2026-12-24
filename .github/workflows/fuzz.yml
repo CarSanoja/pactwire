@@ -1,0 +1,48 @@
+name: Continuous Fuzzing (libFuzzer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds_per_target:
+        description: "Fuzzing duration per target in seconds"
+        default: "60"
+        required: false
+  schedule:
+    - cron: "0 4 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libfuzzer:
+    name: Coverage-Guided Fuzzing (${{ matrix.target }})
+    if: "!github.event.repository.private || github.event_name == 'workflow_dispatch'"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzz_handshake
+          - fuzz_ratchet_frame
+          - fuzz_firewall
+          - fuzz_receipt_webauthn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo install cargo-fuzz --locked
+
+      - name: Run coverage-guided libFuzzer campaign
+        env:
+          TARGET: ${{ matrix.target }}
+          SECS: ${{ inputs.seconds_per_target || '60' }}
+        run: |
+          cargo +nightly fuzz run "$TARGET" -- -max_total_time="$SECS"

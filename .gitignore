@@ -1,10 +1,14 @@
-# Rust build artifacts
+# Rust build & fuzz artifacts
 /target/
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
 
 # Pactwire local keys, state & receipts
 .pactwire/
 .pactwire-operator/
 *.key
+*.key.enc
 *.pem
 *.db
 *.db-wal

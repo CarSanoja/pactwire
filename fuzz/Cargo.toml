@@ -1,0 +1,43 @@
+[package]
+name = "pactwire-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1.0"
+pactwire = { path = ".." }
+
+[[bin]]
+name = "fuzz_handshake"
+path = "fuzz_targets/fuzz_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ratchet_frame"
+path = "fuzz_targets/fuzz_ratchet_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_firewall"
+path = "fuzz_targets/fuzz_firewall.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_receipt_webauthn"
+path = "fuzz_targets/fuzz_receipt_webauthn.rs"
+test = false
+doc = false
+bench = false

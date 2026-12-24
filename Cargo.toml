@@ -73,3 +73,6 @@ opt-level = 3
 
 [profile.release.package.curve25519-dalek]
 opt-level = 3
+
+[profile.release.package.p256]
+opt-level = 3

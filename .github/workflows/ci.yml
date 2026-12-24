@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   rust-check-test:
-    name: Rust fmt, clippy, tests, 550-case fuzzer & H1-H7 redteam
+    name: Rust fmt, clippy, tests, 1000-case fuzzer & H1-H10 redteam
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
