@@ -12,4 +12,6 @@
 //!   SHA-256 hash-chained SQLite audit ledger.
 //! - Plug-and-play stdio MCP server for OpenClaw, Claude Code, Hermes, Codex, and Cursor.
 
+pub mod crypto;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
