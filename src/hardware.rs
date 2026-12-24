@@ -10,7 +10,7 @@
 //!    hardware touch/biometric flags + `ECDSA-P256-SHA256`) plus a hardened localhost ceremony UI
 //!    (`pactwire sign --webauthn`) for live Touch ID / Passkey / YubiKey signing.
 
-use crate::crypto::{constant_time_eq_str, sha256_hex, IdentityKeypair};
+use crate::crypto::{constant_time_eq_str, csprng_array, sha256_hex, IdentityKeypair};
 use axum::extract::State;
 use axum::http::{header, HeaderValue, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -20,13 +20,11 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::ChaCha20Poly1305;
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
-use rand::rngs::OsRng;
-use rand::RngCore;
 use scrypt::{scrypt, Params as ScryptParams};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -87,7 +85,7 @@ fn derive_keystore_wrap_key(
     r: u32,
     p: u32,
 ) -> Result<Zeroizing<[u8; 32]>, HardwareError> {
-    let params = ScryptParams::new(log_n, r, p, 32)
+    let params = ScryptParams::new(log_n, r, p)
         .map_err(|_| HardwareError::InvalidKeystore("invalid scrypt parameters".into()))?;
     let mut out = Zeroizing::new([0u8; 32]);
     scrypt(passphrase.as_bytes(), salt, &params, &mut *out)
@@ -109,10 +107,8 @@ pub fn save_encrypted_key(
             fs::create_dir_all(parent)?;
         }
     }
-    let mut salt = [0u8; 16];
-    let mut nonce = [0u8; 12];
-    OsRng.fill_bytes(&mut salt);
-    OsRng.fill_bytes(&mut nonce);
+    let salt = csprng_array::<16>();
+    let nonce = csprng_array::<12>();
 
     let log_n = 15u8;
     let r = 8u32;
@@ -122,10 +118,10 @@ pub fn save_encrypted_key(
     let aad = format!("{KEYSTORE_FORMAT}|{pub_hex}");
     let seed = keypair.seed_bytes();
 
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&*wrap_key));
+    let cipher = ChaCha20Poly1305::new((&*wrap_key).into());
     let ct = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: seed.as_slice(),
                 aad: aad.as_bytes(),
@@ -198,11 +194,11 @@ pub fn load_encrypted_key(path: &Path, passphrase: &str) -> Result<IdentityKeypa
 
     let wrap_key = derive_keystore_wrap_key(passphrase, &salt, ks.log_n, ks.r, ks.p)?;
     let aad = format!("{KEYSTORE_FORMAT}|{}", ks.public_hex);
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(&*wrap_key));
+    let cipher = ChaCha20Poly1305::new((&*wrap_key).into());
     let pt = Zeroizing::new(
         cipher
             .decrypt(
-                Nonce::from_slice(&nonce),
+                (&nonce).into(),
                 Payload {
                     msg: &ct,
                     aad: aad.as_bytes(),
@@ -422,9 +418,13 @@ pub struct WebAuthnSoftwareAuthenticator {
 
 impl WebAuthnSoftwareAuthenticator {
     pub fn generate(rp_id: &str, origin: &str) -> Self {
-        let signing_key = P256SigningKey::random(&mut OsRng);
-        let mut cred = [0u8; 16];
-        OsRng.fill_bytes(&mut cred);
+        let signing_key = loop {
+            let raw = Zeroizing::new(csprng_array::<32>());
+            if let Ok(sk) = P256SigningKey::from_slice(&*raw) {
+                break sk;
+            }
+        };
+        let cred = csprng_array::<16>();
         Self {
             signing_key,
             credential_id_b64url: B64_URL.encode(cred),
@@ -436,7 +436,7 @@ impl WebAuthnSoftwareAuthenticator {
 
     pub fn public_sec1_hex(&self) -> String {
         let vk = self.signing_key.verifying_key();
-        hex::encode(vk.to_encoded_point(false).as_bytes())
+        hex::encode(vk.to_sec1_point(false).as_bytes())
     }
 
     pub fn sign_assertion(
@@ -649,8 +649,7 @@ pub async fn run_webauthn_ceremony(
     signoff_payload: Vec<u8>,
     timeout_secs: u64,
 ) -> Result<(String, String, WebAuthnAssertion), HardwareError> {
-    let mut csrf = [0u8; 32];
-    OsRng.fill_bytes(&mut csrf);
+    let csrf = csprng_array::<32>();
     let challenge_b64url = B64_URL.encode(Sha256::digest(&signoff_payload));
     let (res_tx, res_rx) = oneshot::channel();
     let (shut_tx, shut_rx) = oneshot::channel::<()>();

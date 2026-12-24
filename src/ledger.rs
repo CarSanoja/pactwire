@@ -1,7 +1,6 @@
 //! Tamper-evident SHA-256 hash-chained SQLite WAL audit ledger.
 
-use crate::crypto::{canonical_json_bytes, sha256_hex};
-use chrono::Utc;
+use crate::crypto::{canonical_json_bytes, sha256_hex, utc_now_rfc3339};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -122,7 +121,7 @@ impl AuditLedger {
         event_type: &str,
         payload: &Value,
     ) -> Result<LedgerEntry, LedgerError> {
-        let ts_utc = Utc::now().to_rfc3339();
+        let ts_utc = utc_now_rfc3339();
         let prev_hash = self.latest_hash()?;
         let event_hash = compute_event_hash(&ts_utc, session_id, event_type, payload, &prev_hash);
         let payload_json = String::from_utf8_lossy(&canonical_json_bytes(payload)).into_owned();
@@ -240,7 +239,7 @@ impl AuditLedger {
             schema_version: "pactwire-anchor-v2".to_string(),
             event_count: check.event_count,
             head_hash: check.head_hash,
-            exported_at_utc: Utc::now().to_rfc3339(),
+            exported_at_utc: utc_now_rfc3339(),
         })
     }
 

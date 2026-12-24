@@ -8,7 +8,7 @@
 //! - Per-IP sliding-window rate limiting (`429 Too Many Requests`) and 256 KiB body cap.
 //! - `RelayClient` enforces `http://` / `https://` scheme validation and disables redirects.
 
-use crate::crypto::{HandshakeBundle, PeerRole, WireEnvelope, PROTOCOL_VERSION};
+use crate::crypto::{csprng_array, HandshakeBundle, PeerRole, WireEnvelope, PROTOCOL_VERSION};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderValue, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -18,10 +18,8 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::ChaCha20Poly1305;
 use hkdf::Hkdf;
-use rand::rngs::OsRng;
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -171,7 +169,7 @@ pub enum FramePutResult {
 
 impl BlindRelayStore {
     pub fn new(config: RelayConfig) -> Self {
-        let onion_secret = X25519StaticSecret::random_from_rng(OsRng);
+        let onion_secret = X25519StaticSecret::from(csprng_array::<32>());
         let onion_pub_hex = hex::encode(X25519PublicKey::from(&onion_secret).to_bytes());
         let forward_http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -581,8 +579,8 @@ async fn onion_forward_handler(
         store.onion_pub_hex(),
         env.client_eph_pub_hex
     );
-    let Ok(pt) = ChaCha20Poly1305::new(Key::from_slice(&*req_k)).decrypt(
-        Nonce::from_slice(&nonce_arr),
+    let Ok(pt) = ChaCha20Poly1305::new((&*req_k).into()).decrypt(
+        (&nonce_arr).into(),
         Payload {
             msg: &ct,
             aad: req_aad.as_bytes(),
@@ -641,15 +639,14 @@ async fn onion_forward_handler(
         body: body_json,
     };
     let resp_pt = serde_json::to_vec(&resp_inner).unwrap_or_default();
-    let mut resp_nonce = [0u8; 12];
-    OsRng.fill_bytes(&mut resp_nonce);
+    let resp_nonce = csprng_array::<12>();
     let resp_aad = format!(
         "{PROTOCOL_VERSION}|onion-resp|{}|{}",
         store.onion_pub_hex(),
         env.client_eph_pub_hex
     );
-    let Ok(resp_ct) = ChaCha20Poly1305::new(Key::from_slice(&*resp_k)).encrypt(
-        Nonce::from_slice(&resp_nonce),
+    let Ok(resp_ct) = ChaCha20Poly1305::new((&*resp_k).into()).encrypt(
+        (&resp_nonce).into(),
         Payload {
             msg: &resp_pt,
             aad: resp_aad.as_bytes(),
@@ -1069,7 +1066,7 @@ impl RelayClient {
                 .map_err(|_| RelayError::InvalidResponse("invalid entry onion_pub_hex".into()))?
                 .try_into()
                 .map_err(|_| RelayError::InvalidResponse("entry onion_pub != 32B".into()))?;
-            let client_sec = X25519StaticSecret::random_from_rng(OsRng);
+            let client_sec = X25519StaticSecret::from(csprng_array::<32>());
             let client_pub_hex = hex::encode(X25519PublicKey::from(&client_sec).to_bytes());
             let dh = Zeroizing::new(
                 client_sec
@@ -1087,12 +1084,11 @@ impl RelayClient {
             };
             let pt = serde_json::to_vec(&inner)
                 .map_err(|e| RelayError::InvalidResponse(e.to_string()))?;
-            let mut req_nonce = [0u8; 12];
-            OsRng.fill_bytes(&mut req_nonce);
+            let req_nonce = csprng_array::<12>();
             let req_aad = format!("{PROTOCOL_VERSION}|onion-req|{entry_pub_hex}|{client_pub_hex}");
-            let ct = ChaCha20Poly1305::new(Key::from_slice(&*req_k))
+            let ct = ChaCha20Poly1305::new((&*req_k).into())
                 .encrypt(
-                    Nonce::from_slice(&req_nonce),
+                    (&req_nonce).into(),
                     Payload {
                         msg: &pt,
                         aad: req_aad.as_bytes(),
@@ -1128,9 +1124,9 @@ impl RelayClient {
                 .map_err(|_| RelayError::InvalidResponse("invalid onion resp b64".into()))?;
             let resp_aad =
                 format!("{PROTOCOL_VERSION}|onion-resp|{entry_pub_hex}|{client_pub_hex}");
-            let resp_pt = ChaCha20Poly1305::new(Key::from_slice(&*resp_k))
+            let resp_pt = ChaCha20Poly1305::new((&*resp_k).into())
                 .decrypt(
-                    Nonce::from_slice(&resp_nonce),
+                    (&resp_nonce).into(),
                     Payload {
                         msg: &resp_ct,
                         aad: resp_aad.as_bytes(),

@@ -1,11 +1,11 @@
 [package]
 name = "pactwire"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "Apache-2.0"
 authors = ["Carlos Eduardo Sanoja"]
-description = "Signal + Magic Wormhole for personal AI agents: zeroize E2E P2P pairing, HKDF ratcheting, bucket padding, multi-turn disclosure firewall, and bilateral Ed25519 signoff over MCP."
+description = "Signal + Magic Wormhole for personal AI agents: zeroize X25519 Double Ratchet, 2-hop onion blind relay, multi-turn disclosure firewall, and hardware WebAuthn P-256 / Ed25519 signoff over MCP."
 repository = "https://github.com/CarSanoja/pactwire"
 homepage = "https://github.com/CarSanoja/pactwire"
 keywords = ["ai-agents", "mcp", "e2e-encryption", "ed25519", "p2p"]
@@ -14,27 +14,26 @@ categories = ["cryptography", "command-line-utilities", "network-programming"]
 [dependencies]
 axum = "0.8"
 base64 = "0.22"
-chacha20poly1305 = "0.10"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chacha20poly1305 = "0.11"
 clap = { version = "4.5", features = ["derive"] }
-ed25519-dalek = { version = "2.1", features = ["rand_core", "zeroize"] }
+ed25519-dalek = { version = "3.0", features = ["zeroize"] }
+getrandom = "0.4"
 hex = "0.4"
-hkdf = "0.12"
-p256 = { version = "0.13", features = ["ecdsa"] }
-rand = "0.8"
+hkdf = "0.13"
+p256 = { version = "0.14", features = ["ecdsa"] }
 regex = "1.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
-scrypt = { version = "0.11", default-features = false, features = ["simple"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+scrypt = { version = "0.12", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2.6"
 thiserror = "2.0"
 tokio = { version = "1.43", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 unicode-normalization = "0.1"
 url = "2.5"
-x25519-dalek = { version = "2.0", features = ["static_secrets", "zeroize"] }
+x25519-dalek = { version = "3.0", features = ["static_secrets", "zeroize"] }
 zeroize = { version = "1.8", features = ["derive"] }
 
 [profile.dev.package.scrypt]

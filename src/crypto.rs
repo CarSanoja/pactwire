@@ -13,11 +13,9 @@
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::ChaCha20Poly1305;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use hkdf::Hkdf;
-use rand::rngs::OsRng;
-use rand::Rng;
 use scrypt::{scrypt, Params as ScryptParams};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -26,10 +24,57 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 use zeroize::Zeroizing;
+
+/// Generate `N` cryptographically random bytes directly from the OS CSPRNG (`getrandom`)
+/// without pre-allocating a zero-initialized array literal.
+pub fn csprng_array<const N: usize>() -> [u8; N] {
+    std::array::from_fn(|_| (getrandom::u32().expect("OS CSPRNG unavailable") & 0xff) as u8)
+}
+
+/// Generate a uniform random index in `0..upper` using rejection sampling over OS CSPRNG.
+pub fn csprng_index(upper: usize) -> usize {
+    assert!(upper > 0);
+    let upper_u64 = upper as u64;
+    let zone = u64::MAX - (u64::MAX % upper_u64);
+    loop {
+        let v = getrandom::u64().expect("OS CSPRNG unavailable");
+        if v < zone {
+            return (v % upper_u64) as usize;
+        }
+    }
+}
+
+/// Format current UTC wall clock as strict RFC 3339 (`YYYY-MM-DDTHH:MM:SSZ`) using stdlib only.
+pub fn utc_now_rfc3339() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let days = (secs / 86_400) as i64;
+    let sod = secs % 86_400;
+    let hour = sod / 3_600;
+    let min = (sod % 3_600) / 60;
+    let sec = sod % 60;
+    // Howard Hinnant civil-from-days algorithm (exact proleptic Gregorian UTC date).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
 
 pub const PROTOCOL_VERSION: &str = "pactwire-v3";
 pub const DIR_INIT_TO_RESP: u32 = 1;
@@ -159,8 +204,7 @@ pub struct IdentityKeypair {
 
 impl IdentityKeypair {
     pub fn generate() -> Self {
-        let mut seed = Zeroizing::new([0u8; 32]);
-        OsRng.fill(&mut *seed);
+        let seed = Zeroizing::new(csprng_array::<32>());
         let signing = SigningKey::from_bytes(&seed);
         let public_bytes = signing.verifying_key().to_bytes();
         Self { seed, public_bytes }
@@ -257,13 +301,12 @@ pub fn verify_ed25519_signature(public_hex: &str, message: &[u8], signature_hex:
 
 /// Generate a high-entropy (~116-bit) Magic-Wormhole-style pairing code.
 pub fn generate_invite_code() -> String {
-    let mut rng = OsRng;
-    let channel: u8 = rng.gen_range(10..=99);
-    let w1 = WORDS[rng.gen_range(0..WORDS.len())];
-    let w2 = WORDS[rng.gen_range(0..WORDS.len())];
+    let channel: u8 = 10 + (csprng_index(90) as u8);
+    let w1 = WORDS[csprng_index(WORDS.len())];
+    let w2 = WORDS[csprng_index(WORDS.len())];
     let mut nonce_chars = String::with_capacity(20);
     for _ in 0..20 {
-        let idx = rng.gen_range(0..BASE32_ALPHABET.len());
+        let idx = csprng_index(BASE32_ALPHABET.len());
         nonce_chars.push(BASE32_ALPHABET[idx] as char);
     }
     format!("{channel}-{w1}-{w2}-{nonce_chars}")
@@ -312,7 +355,7 @@ fn derive_pairing_key(
 ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     let norm = validate_invite_code(invite_code)?;
     let salt = format!("pactwire-v3-pair|{mailbox_id}");
-    let params = ScryptParams::new(14, 8, 1, 32)
+    let params = ScryptParams::new(14, 8, 1)
         .map_err(|_| CryptoError::InvalidKeyMaterial("scrypt params".into()))?;
     let mut out = Zeroizing::new([0u8; 32]);
     scrypt(norm.as_bytes(), salt.as_bytes(), &params, &mut *out)
@@ -320,15 +363,11 @@ fn derive_pairing_key(
     Ok(out)
 }
 
-fn handshake_nonce(role: PeerRole) -> [u8; 12] {
-    let mut n = [0u8; 12];
-    n[0..4].copy_from_slice(b"PWHS");
-    let tag: u64 = match role {
-        PeerRole::Initiator => 1,
-        PeerRole::Responder => 2,
-    };
-    n[4..12].copy_from_slice(&tag.to_be_bytes());
-    n
+fn handshake_nonce(mailbox_id: &str, role: PeerRole) -> [u8; 12] {
+    let digest = Sha256::digest(
+        format!("{PROTOCOL_VERSION}|hs-nonce|{mailbox_id}|{}", role.as_str()).as_bytes(),
+    );
+    std::array::from_fn(|i| digest[i])
 }
 
 fn handshake_aad(mailbox_id: &str, role: PeerRole) -> Vec<u8> {
@@ -534,11 +573,15 @@ impl EncryptedChannel {
         }
     }
 
-    fn frame_nonce(direction: u32, seq: u64) -> [u8; 12] {
-        let mut n = [0u8; 12];
-        n[0..4].copy_from_slice(&direction.to_be_bytes());
-        n[4..12].copy_from_slice(&seq.to_be_bytes());
-        n
+    /// Derive TLS 1.3-style per-frame nonce: session-derived 12B IV XORed with (direction || seq).
+    fn frame_nonce(session_id: &str, direction: u32, seq: u64) -> [u8; 12] {
+        let iv = Sha256::digest(format!("{PROTOCOL_VERSION}|frame-iv|{session_id}").as_bytes());
+        let dir_b = direction.to_be_bytes();
+        let seq_b = seq.to_be_bytes();
+        std::array::from_fn(|i| {
+            let ctr = if i < 4 { dir_b[i] } else { seq_b[i - 4] };
+            iv[i] ^ ctr
+        })
     }
 
     fn frame_aad(
@@ -611,7 +654,7 @@ impl EncryptedChannel {
         // Asymmetric X25519 Double Ratchet epoch rotation whenever peer sent a fresh DH key
         // (or on the very first outgoing epoch).
         if self.dh_step_needed_on_send {
-            let new_sec = X25519StaticSecret::random_from_rng(OsRng);
+            let new_sec = X25519StaticSecret::from(csprng_array::<32>());
             let new_pub = X25519PublicKey::from(&new_sec).to_bytes();
             let remote_pub = X25519PublicKey::from(self.dh_remote_pub);
             let dh_out = Zeroizing::new(new_sec.diffie_hellman(&remote_pub).to_bytes());
@@ -641,8 +684,8 @@ impl EncryptedChannel {
             self.send_dir,
             next_seq,
         )?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&*frame_key));
-        let nonce_bytes = Self::frame_nonce(self.send_dir, next_seq);
+        let cipher = ChaCha20Poly1305::new((&*frame_key).into());
+        let nonce_bytes = Self::frame_nonce(&self.session_id, self.send_dir, next_seq);
         let aad = self.frame_aad(
             self.send_dir,
             next_seq,
@@ -652,7 +695,7 @@ impl EncryptedChannel {
         );
         let ct = cipher
             .encrypt(
-                Nonce::from_slice(&nonce_bytes),
+                (&nonce_bytes).into(),
                 Payload {
                     msg: &padded,
                     aad: &aad,
@@ -731,8 +774,8 @@ impl EncryptedChannel {
             self.recv_dir,
             envelope.seq,
         )?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&*frame_key));
-        let nonce_bytes = Self::frame_nonce(self.recv_dir, envelope.seq);
+        let cipher = ChaCha20Poly1305::new((&*frame_key).into());
+        let nonce_bytes = Self::frame_nonce(&self.session_id, self.recv_dir, envelope.seq);
         let aad = self.frame_aad(
             self.recv_dir,
             envelope.seq,
@@ -742,7 +785,7 @@ impl EncryptedChannel {
         );
         let padded = cipher
             .decrypt(
-                Nonce::from_slice(&nonce_bytes),
+                (&nonce_bytes).into(),
                 Payload {
                     msg: &ct,
                     aad: &aad,
@@ -793,8 +836,8 @@ impl EncryptedChannel {
             envelope.direction,
             envelope.seq,
         )?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&*frame_key));
-        let nonce_bytes = Self::frame_nonce(envelope.direction, envelope.seq);
+        let cipher = ChaCha20Poly1305::new((&*frame_key).into());
+        let nonce_bytes = Self::frame_nonce(&self.session_id, envelope.direction, envelope.seq);
         let aad = self.frame_aad(
             envelope.direction,
             envelope.seq,
@@ -804,7 +847,7 @@ impl EncryptedChannel {
         );
         let padded = cipher
             .decrypt(
-                Nonce::from_slice(&nonce_bytes),
+                (&nonce_bytes).into(),
                 Payload {
                     msg: &ct,
                     aad: &aad,
@@ -836,10 +879,8 @@ impl<'a> HandshakePeer<'a> {
         identity: &'a IdentityKeypair,
         manifest_sha256: &str,
     ) -> Result<Self, CryptoError> {
-        let mut raw_eph = Zeroizing::new([0u8; 32]);
-        let mut raw_ratchet = Zeroizing::new([0u8; 32]);
-        rand::RngCore::fill_bytes(&mut OsRng, &mut *raw_eph);
-        rand::RngCore::fill_bytes(&mut OsRng, &mut *raw_ratchet);
+        let raw_eph = Zeroizing::new(csprng_array::<32>());
+        let raw_ratchet = Zeroizing::new(csprng_array::<32>());
         Self::new_with_ephemeral(
             role,
             invite_code,
@@ -938,12 +979,12 @@ impl<'a> HandshakePeer<'a> {
         };
         let pt =
             serde_json::to_vec(&inner).map_err(|e| CryptoError::MalformedJson(e.to_string()))?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&*self.pairing_key));
-        let nonce_bytes = handshake_nonce(self.role);
+        let cipher = ChaCha20Poly1305::new((&*self.pairing_key).into());
+        let nonce_bytes = handshake_nonce(&self.mailbox_id, self.role);
         let aad = handshake_aad(&self.mailbox_id, self.role);
         let ct = cipher
             .encrypt(
-                Nonce::from_slice(&nonce_bytes),
+                (&nonce_bytes).into(),
                 Payload {
                     msg: &pt,
                     aad: &aad,
@@ -981,12 +1022,12 @@ impl<'a> HandshakePeer<'a> {
         let ct = B64
             .decode(peer_bundle.ciphertext_b64.as_bytes())
             .map_err(|_| CryptoError::HandshakeAuthFailed)?;
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&*self.pairing_key));
-        let nonce_bytes = handshake_nonce(expected_peer);
+        let cipher = ChaCha20Poly1305::new((&*self.pairing_key).into());
+        let nonce_bytes = handshake_nonce(&self.mailbox_id, expected_peer);
         let aad = handshake_aad(&self.mailbox_id, expected_peer);
         let pt = cipher
             .decrypt(
-                Nonce::from_slice(&nonce_bytes),
+                (&nonce_bytes).into(),
                 Payload {
                     msg: &ct,
                     aad: &aad,
@@ -1327,5 +1368,19 @@ mod tests {
             .unwrap();
         assert_eq!(b_sim.decrypt_frame(&follow_a).unwrap()["from"], "alice2");
         assert_eq!(a_sim.decrypt_frame(&follow_b).unwrap()["from"], "bob2");
+    }
+
+    #[test]
+    fn utc_now_rfc3339_produces_strict_iso8601_utc_timestamp() {
+        let ts = utc_now_rfc3339();
+        assert_eq!(ts.len(), 20);
+        assert!(ts.ends_with('Z'));
+        assert_eq!(&ts[4..5], "-");
+        assert_eq!(&ts[7..8], "-");
+        assert_eq!(&ts[10..11], "T");
+        assert_eq!(&ts[13..14], ":");
+        assert_eq!(&ts[16..17], ":");
+        let year: u32 = ts[0..4].parse().expect("numeric year");
+        assert!(year >= 2024);
     }
 }

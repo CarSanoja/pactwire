@@ -2,7 +2,7 @@
 //! SQLite audit ledger, and out-of-band bilateral human signoff over the blind relay.
 
 use crate::crypto::{
-    generate_invite_code, sha256_hex, CryptoError, EncryptedChannel, HandshakePeer,
+    csprng_array, generate_invite_code, sha256_hex, CryptoError, EncryptedChannel, HandshakePeer,
     IdentityKeypair, PeerRole,
 };
 use crate::firewall::{
@@ -216,10 +216,8 @@ impl PactSession {
         }
         let invite_code = generate_invite_code();
         let manifest_sha256 = self.firewall.contract().manifest_sha256();
-        let mut eph_bytes = zeroize::Zeroizing::new([0u8; 32]);
-        let mut ratchet_bytes = zeroize::Zeroizing::new([0u8; 32]);
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut *eph_bytes);
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut *ratchet_bytes);
+        let eph_bytes = zeroize::Zeroizing::new(csprng_array::<32>());
+        let ratchet_bytes = zeroize::Zeroizing::new(csprng_array::<32>());
 
         let hs = HandshakePeer::new_with_ephemeral(
             PeerRole::Initiator,

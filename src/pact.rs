@@ -12,16 +12,13 @@
 //!     4. Both Ed25519 signatures bind `pact_id`, `session_id`, `transcript_hash`, and `terms_sha256`.
 
 use crate::crypto::{
-    canonical_json_bytes, constant_time_eq_str, sha256_hex, verify_ed25519_signature,
-    IdentityKeypair, PeerRole, PROTOCOL_VERSION,
+    canonical_json_bytes, constant_time_eq_str, csprng_array, sha256_hex, utc_now_rfc3339,
+    verify_ed25519_signature, IdentityKeypair, PeerRole, PROTOCOL_VERSION,
 };
 use crate::hardware::{
     p256_public_fingerprint, verify_webauthn_p256_assertion, WebAuthnAssertion, ALGO_ED25519,
     ALGO_WEBAUTHN_ES256,
 };
-use chrono::Utc;
-use rand::rngs::OsRng;
-use rand::RngCore;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -76,8 +73,7 @@ impl PactProposal {
         responder_manifest_sha256: &str,
         terms: Value,
     ) -> Self {
-        let mut rnd = [0u8; 8];
-        OsRng.fill_bytes(&mut rnd);
+        let rnd = csprng_array::<8>();
         let pact_id = format!("pact-{}", hex::encode(rnd));
         let terms_sha256 = sha256_hex(&canonical_json_bytes(&terms));
         let pact_sha256 = compute_pact_sha256(&pact_id, session_id, transcript_hash, &terms_sha256);
@@ -93,7 +89,7 @@ impl PactProposal {
             terms,
             terms_sha256,
             pact_sha256,
-            created_at_utc: Utc::now().to_rfc3339(),
+            created_at_utc: utc_now_rfc3339(),
         }
     }
 }
@@ -183,7 +179,7 @@ impl HumanSignoff {
             operator_fingerprint: operator_key.fingerprint(),
             signature_hex,
             webauthn: None,
-            signed_at_utc: Utc::now().to_rfc3339(),
+            signed_at_utc: utc_now_rfc3339(),
         })
     }
 
@@ -215,7 +211,7 @@ impl HumanSignoff {
             operator_fingerprint: fp,
             signature_hex,
             webauthn: Some(assertion),
-            signed_at_utc: Utc::now().to_rfc3339(),
+            signed_at_utc: utc_now_rfc3339(),
         })
     }
 }
@@ -329,7 +325,7 @@ pub fn seal_bilateral_receipt(
         proposal,
         initiator_signoff,
         responder_signoff,
-        sealed_at_utc: Utc::now().to_rfc3339(),
+        sealed_at_utc: utc_now_rfc3339(),
         receipt_sha256,
     };
     let check = verify_receipt(&receipt);

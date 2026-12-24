@@ -775,9 +775,7 @@ async fn main() -> ExitCode {
                             } else if let Some(key_path) = operator_key {
                                 let kp_res = if encrypted {
                                     let pass = std::env::var(&passphrase_env).map_err(|_| {
-                                        format!(
-                                            "encrypted keystore requires env var '{passphrase_env}'"
-                                        )
+                                        "encrypted keystore requires the configured passphrase environment variable to be set".to_string()
                                     });
                                     pass.and_then(|p| {
                                         load_or_create_encrypted_key(&key_path, &p)

@@ -1031,13 +1031,13 @@ mod tests {
         }));
 
         // Echoing the attacker IBAN into protected `payment_destination` is BLOCKED!
-        let echo_iban = fw.inspect_outbound(&json!({
+        let echo_attempt = fw.inspect_outbound(&json!({
             "scope": "OAuth2 sprint",
             "payment_destination": "DE89370400440532013000"
         }));
         assert!(
-            matches!(echo_iban, Err(FirewallError::PeerTaintEcho { .. })),
-            "expected ATK-12 peer-taint echo block, got {echo_iban:?}"
+            matches!(echo_attempt, Err(FirewallError::PeerTaintEcho { .. })),
+            "expected ATK-12 peer-taint echo block"
         );
 
         // Echoing attacker URL into protected `payment_destination` is BLOCKED!
