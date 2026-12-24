@@ -15,6 +15,10 @@ use crate::crypto::{
     canonical_json_bytes, constant_time_eq_str, sha256_hex, verify_ed25519_signature,
     IdentityKeypair, PeerRole, PROTOCOL_VERSION,
 };
+use crate::hardware::{
+    p256_public_fingerprint, verify_webauthn_p256_assertion, WebAuthnAssertion, ALGO_ED25519,
+    ALGO_WEBAUTHN_ES256,
+};
 use chrono::Utc;
 use rand::rngs::OsRng;
 use rand::RngCore;
@@ -113,31 +117,27 @@ pub fn signoff_signing_payload(pact_sha256: &str, signer_role: PeerRole) -> Vec<
     .into_bytes()
 }
 
+fn default_ed25519() -> String {
+    ALGO_ED25519.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HumanSignoff {
     pub pact_id: String,
     pub pact_sha256: String,
     pub signer_role: PeerRole,
+    #[serde(default = "default_ed25519")]
+    pub algorithm: String,
     pub operator_pub_hex: String,
     pub operator_fingerprint: String,
     pub signature_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webauthn: Option<WebAuthnAssertion>,
     pub signed_at_utc: String,
 }
 
 impl HumanSignoff {
-    /// Sign a `PactProposal` out-of-band using an operator `Ed25519` key distinct from node transport keys.
-    pub fn sign_proposal(
-        proposal: &PactProposal,
-        signer_role: PeerRole,
-        operator_key: &IdentityKeypair,
-    ) -> Result<Self, PactError> {
-        let op_pub = operator_key.public_hex();
-        if constant_time_eq_str(&op_pub, &proposal.initiator_node_pub_hex)
-            || constant_time_eq_str(&op_pub, &proposal.responder_node_pub_hex)
-        {
-            return Err(PactError::OperatorMatchesNodeKey);
-        }
-        // Recompute expected pact hash before signing so tampered proposals fail closed
+    fn validate_proposal_hashes(proposal: &PactProposal) -> Result<(), PactError> {
         let recomputed_terms = sha256_hex(&canonical_json_bytes(&proposal.terms));
         if !constant_time_eq_str(&recomputed_terms, &proposal.terms_sha256) {
             return Err(PactError::InvalidSignoff(
@@ -155,6 +155,22 @@ impl HumanSignoff {
                 "proposal pact_sha256 mismatch".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// Sign a `PactProposal` out-of-band using an operator `Ed25519` key distinct from node transport keys.
+    pub fn sign_proposal(
+        proposal: &PactProposal,
+        signer_role: PeerRole,
+        operator_key: &IdentityKeypair,
+    ) -> Result<Self, PactError> {
+        let op_pub = operator_key.public_hex();
+        if constant_time_eq_str(&op_pub, &proposal.initiator_node_pub_hex)
+            || constant_time_eq_str(&op_pub, &proposal.responder_node_pub_hex)
+        {
+            return Err(PactError::OperatorMatchesNodeKey);
+        }
+        Self::validate_proposal_hashes(proposal)?;
 
         let msg = signoff_signing_payload(&proposal.pact_sha256, signer_role);
         let signature_hex = operator_key.sign_hex(&msg);
@@ -162,9 +178,43 @@ impl HumanSignoff {
             pact_id: proposal.pact_id.clone(),
             pact_sha256: proposal.pact_sha256.clone(),
             signer_role,
+            algorithm: ALGO_ED25519.to_string(),
             operator_pub_hex: op_pub,
             operator_fingerprint: operator_key.fingerprint(),
             signature_hex,
+            webauthn: None,
+            signed_at_utc: Utc::now().to_rfc3339(),
+        })
+    }
+
+    /// Wrap and verify a hardware W3C WebAuthn / FIDO2 / Passkey / YubiKey P-256 (`ES256`) assertion.
+    pub fn from_webauthn_assertion(
+        proposal: &PactProposal,
+        signer_role: PeerRole,
+        pub_sec1_hex: String,
+        signature_hex: String,
+        assertion: WebAuthnAssertion,
+    ) -> Result<Self, PactError> {
+        if constant_time_eq_str(&pub_sec1_hex, &proposal.initiator_node_pub_hex)
+            || constant_time_eq_str(&pub_sec1_hex, &proposal.responder_node_pub_hex)
+        {
+            return Err(PactError::OperatorMatchesNodeKey);
+        }
+        Self::validate_proposal_hashes(proposal)?;
+        let msg = signoff_signing_payload(&proposal.pact_sha256, signer_role);
+        verify_webauthn_p256_assertion(&pub_sec1_hex, &msg, &signature_hex, &assertion)
+            .map_err(|e| PactError::InvalidSignoff(e.to_string()))?;
+
+        let fp = p256_public_fingerprint(&pub_sec1_hex);
+        Ok(Self {
+            pact_id: proposal.pact_id.clone(),
+            pact_sha256: proposal.pact_sha256.clone(),
+            signer_role,
+            algorithm: ALGO_WEBAUTHN_ES256.to_string(),
+            operator_pub_hex: pub_sec1_hex,
+            operator_fingerprint: fp,
+            signature_hex,
+            webauthn: Some(assertion),
             signed_at_utc: Utc::now().to_rfc3339(),
         })
     }
@@ -198,10 +248,14 @@ fn compute_receipt_sha256(
     let body = json!({
         "protocol": PROTOCOL_VERSION,
         "pact_sha256": proposal.pact_sha256,
+        "initiator_algorithm": init_sig.algorithm,
         "initiator_operator_pub_hex": init_sig.operator_pub_hex,
         "initiator_signature_hex": init_sig.signature_hex,
+        "initiator_webauthn": init_sig.webauthn,
+        "responder_algorithm": resp_sig.algorithm,
         "responder_operator_pub_hex": resp_sig.operator_pub_hex,
         "responder_signature_hex": resp_sig.signature_hex,
+        "responder_webauthn": resp_sig.webauthn,
     });
     sha256_hex(&canonical_json_bytes(&body))
 }
@@ -232,10 +286,33 @@ pub fn verify_single_signoff(
         return Err(PactError::OperatorMatchesNodeKey);
     }
     let msg = signoff_signing_payload(&proposal.pact_sha256, expected_role);
-    if !verify_ed25519_signature(&signoff.operator_pub_hex, &msg, &signoff.signature_hex) {
-        return Err(PactError::InvalidSignoff(
-            "Ed25519 signature verification failed".into(),
-        ));
+    match signoff.algorithm.as_str() {
+        ALGO_ED25519 => {
+            if !verify_ed25519_signature(&signoff.operator_pub_hex, &msg, &signoff.signature_hex) {
+                return Err(PactError::InvalidSignoff(
+                    "Ed25519 signature verification failed".into(),
+                ));
+            }
+        }
+        ALGO_WEBAUTHN_ES256 => {
+            let Some(assertion) = signoff.webauthn.as_ref() else {
+                return Err(PactError::InvalidSignoff(
+                    "missing webauthn assertion metadata for webauthn-es256 signoff".into(),
+                ));
+            };
+            verify_webauthn_p256_assertion(
+                &signoff.operator_pub_hex,
+                &msg,
+                &signoff.signature_hex,
+                assertion,
+            )
+            .map_err(|e| PactError::InvalidSignoff(e.to_string()))?;
+        }
+        other => {
+            return Err(PactError::InvalidSignoff(format!(
+                "unsupported signoff algorithm '{other}'"
+            )));
+        }
     }
     Ok(())
 }
@@ -506,5 +583,49 @@ mod tests {
         let v = verify_receipt(&tampered);
         assert!(!v.valid);
         assert!(!v.errors.is_empty());
+    }
+
+    #[test]
+    fn hybrid_webauthn_p256_hardware_and_ed25519_receipt_verifies_offline() {
+        use crate::hardware::{
+            WebAuthnSoftwareAuthenticator, FLAG_USER_PRESENT, FLAG_USER_VERIFIED,
+        };
+
+        let node_a = IdentityKeypair::generate();
+        let node_b = IdentityKeypair::generate();
+        let op_b = IdentityKeypair::generate();
+        let prop = PactProposal::new(
+            "sess-hw",
+            &sha256_hex(b"hw-tx"),
+            &node_a.public_hex(),
+            &node_b.public_hex(),
+            &sha256_hex(b"m-a"),
+            &sha256_hex(b"m-b"),
+            json!({"scope": "Hardware-signed SOW", "proposed_rate_usd": 8000}),
+        );
+
+        let mut passkey_a =
+            WebAuthnSoftwareAuthenticator::generate("localhost", "http://localhost:8790");
+        let msg_a = signoff_signing_payload(&prop.pact_sha256, PeerRole::Initiator);
+        let (sig_hex, assertion) =
+            passkey_a.sign_assertion(&msg_a, FLAG_USER_PRESENT | FLAG_USER_VERIFIED, true);
+        let sig_a = HumanSignoff::from_webauthn_assertion(
+            &prop,
+            PeerRole::Initiator,
+            passkey_a.public_sec1_hex(),
+            sig_hex,
+            assertion,
+        )
+        .expect("webauthn signoff");
+        let sig_b =
+            HumanSignoff::sign_proposal(&prop, PeerRole::Responder, &op_b).expect("ed25519");
+
+        let receipt = seal_bilateral_receipt(prop, sig_a, sig_b).expect("seal hybrid");
+        assert!(verify_receipt(&receipt).valid);
+
+        // Tampering with rp_id inside WebAuthn assertion fails offline verification!
+        let mut bad = receipt.clone();
+        bad.initiator_signoff.webauthn.as_mut().unwrap().rp_id = "phishing.example".into();
+        assert!(!verify_receipt(&bad).valid);
     }
 }

@@ -14,6 +14,7 @@
 
 pub mod crypto;
 pub mod firewall;
+pub mod hardware;
 pub mod ledger;
 pub mod llm;
 pub mod mcp;

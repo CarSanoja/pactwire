@@ -212,6 +212,10 @@ impl IdentityKeypair {
         Ok(kp)
     }
 
+    pub(crate) fn seed_bytes(&self) -> Zeroizing<[u8; 32]> {
+        self.seed.clone()
+    }
+
     pub fn public_bytes(&self) -> [u8; 32] {
         self.public_bytes
     }
