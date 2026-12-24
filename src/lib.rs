@@ -22,5 +22,6 @@ pub mod pact;
 pub mod redteam;
 pub mod relay;
 pub mod session;
+pub mod ui;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
