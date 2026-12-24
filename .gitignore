@@ -1,20 +1,9 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-.eggs/
-build/
-dist/
-.venv/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-coverage.xml
+# Rust build artifacts
+/target/
 
 # Pactwire local keys, state & receipts
 .pactwire/
+.pactwire-operator/
 *.key
 *.pem
 *.db
