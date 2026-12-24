@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import Any, TextIO
 
-from pactwire import __version__
+from pactwire._version import __version__
 from pactwire.crypto import CryptoProtocolError, IdentityKeypair
 from pactwire.firewall import DisclosureContract
 from pactwire.ledger import AuditLedger
