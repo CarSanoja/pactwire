@@ -109,3 +109,12 @@ pactwire sign --state-dir ~/.pactwire --pact-id pact-... --webauthn
 
 - **Global passive timing correlation:** Fixed power-of-2 bucket padding and 2-hop onion routing separate IP from mailbox state and hide payload length, but an adversary wiretapping *both* entry and exit relays simultaneously can still correlate packet timing.
 - **Semantic persuasion within allowed bounds:** If your contract allows `$500–$50,000`, a persuasive remote agent can negotiate `$48,000`; mandatory bilateral human review before hardware/Ed25519 signoff remains the final boundary.
+
+---
+
+## Contributing, Governance & Security
+
+- **Contributor Manual & Nomenclature:** [CONTRIBUTING.md](CONTRIBUTING.md) ([Español](docs/es/CONTRIBUTING.md)) — branching (`feat/`, `fix/`, `sec/`, `attack/`, `docs/`), Conventional Commits, mandatory DCO (`git commit -s`), and local quality gate.
+- **Governance & Maintainers:** [GOVERNANCE.md](GOVERNANCE.md) · [MAINTAINERS.md](MAINTAINERS.md) · [ADRs](docs/adr/0001-rust-forbid-unsafe-double-ratchet-and-hardware-signoff.md)
+- **Security Policy & Support:** [SECURITY.md](SECURITY.md) · [SUPPORT.md](SUPPORT.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **License:** [Apache-2.0](LICENSE)

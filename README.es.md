@@ -76,3 +76,12 @@ cargo build --release --locked
 cargo test --test fuzz_protocol
 ./target/release/pactwire ui --host 127.0.0.1 --port 8798
 ```
+
+---
+
+## Contribuciones, Gobernanza y Seguridad
+
+- **Manual de Contribuciones y Nomenclatura:** [docs/es/CONTRIBUTING.md](docs/es/CONTRIBUTING.md) ([English](CONTRIBUTING.md)) — ramas (`feat/`, `fix/`, `sec/`, `attack/`, `docs/`), Conventional Commits, DCO obligatorio (`git commit -s`) y compuerta local de calidad.
+- **Gobernanza y Mantenedores:** [docs/es/GOVERNANCE.md](docs/es/GOVERNANCE.md) · [MAINTAINERS.md](MAINTAINERS.md) · [ADRs](docs/adr/0001-rust-forbid-unsafe-double-ratchet-and-hardware-signoff.md)
+- **Seguridad y Soporte:** [docs/es/SECURITY.md](docs/es/SECURITY.md) · [docs/es/SUPPORT.md](docs/es/SUPPORT.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Licencia:** [Apache-2.0](LICENSE)
