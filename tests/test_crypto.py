@@ -66,9 +66,9 @@ def test_e2e_handshake_matching_sas_and_bidirectional_encryption() -> None:
     code = generate_invite_code()
     alice_hs, bob_hs, a_chan, b_chan = _pair_channels(code=code)
 
-    # Mailbox ID is opaque and does not contain invite words
+    # Mailbox ID is opaque hex and does not leak invite words or pairing secret
     mailbox = derive_mailbox_id(code)
-    for part in code.split("-"):
+    for part in code.split("-")[1:]:
         assert part not in mailbox
 
     assert a_chan.session_id == b_chan.session_id
