@@ -1,0 +1,14 @@
+title = "Pactwire Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic non-functional PEM header probes used exclusively in DLP firewall & red-team tests"
+paths = [
+  '''^src/pactwire/redteam\.py$''',
+  '''^tests/test_firewall\.py$''',
+]
+regexes = [
+  '''-----BEGIN OPENSSH PRIVATE KEY----- (\.\.\.|b3BlbnNzaC\.\.\.)''',
+]

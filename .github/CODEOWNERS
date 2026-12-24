@@ -1,0 +1,7 @@
+* @CarSanoja
+/.github/ @CarSanoja
+/src/pactwire/crypto.py @CarSanoja
+/src/pactwire/firewall.py @CarSanoja
+/src/pactwire/pact.py @CarSanoja
+/.gitleaks.toml @CarSanoja
+/SECURITY.md @CarSanoja
