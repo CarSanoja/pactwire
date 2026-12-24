@@ -221,8 +221,8 @@ def generate_invite_code() -> str:
     channel = secrets.randbelow(90) + 10
     w1 = secrets.choice(_WORDS)
     w2 = secrets.choice(_WORDS)
-    secret_part = "".join(secrets.choice(_BASE32_ALPHABET) for _ in range(20))
-    return f"{channel}-{w1}-{w2}-{secret_part}"
+    nonce_part = "".join(secrets.choice(_BASE32_ALPHABET) for _ in range(20))
+    return f"{channel}-{w1}-{w2}-{nonce_part}"
 
 
 def validate_invite_code(code: str) -> str:

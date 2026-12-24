@@ -12,3 +12,12 @@ paths = [
 regexes = [
   '''-----BEGIN OPENSSH PRIVATE KEY----- (\.\.\.|b3BlbnNzaC\.\.\.)''',
 ]
+
+[[allowlists]]
+description = "Python dataclass type annotation for Ed25519PrivateKey (not a secret value)"
+paths = [
+  '''^src/pactwire/crypto\.py$''',
+]
+regexes = [
+  '''private_key: Ed25519PrivateKey''',
+]

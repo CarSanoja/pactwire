@@ -60,7 +60,8 @@ def _cmd_demo(out_receipt: str | None) -> int:
         invite = alice.create_invite()
         bob_chan = bob.join_invite(invite, wait_seconds=2.0)
         alice_chan = alice.await_peer(wait_seconds=2.0)
-        print(f"1. Invite code    : {invite}")
+        invite_preview = "-".join(invite.split("-")[:3]) + "-<redacted>"
+        print(f"1. Invite code    : {invite_preview} (116-bit ephemeral pairing token)")
         print("2. E2E Handshake  : PAIRED (X25519 + Ed25519 + ChaCha20-Poly1305)")
         print(f"   Matching SAS   : {alice_chan.sas_phrase} == {bob_chan.sas_phrase}")
 
