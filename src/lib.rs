@@ -14,7 +14,10 @@
 
 pub mod crypto;
 pub mod firewall;
+pub mod ledger;
 pub mod packs;
+pub mod pact;
 pub mod relay;
+pub mod session;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

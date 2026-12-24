@@ -85,7 +85,7 @@ pub enum CryptoError {
     Io(#[from] std::io::Error),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PeerRole {
     Initiator,
@@ -459,6 +459,14 @@ impl EncryptedChannel {
         }
     }
 
+    pub fn send_direction(&self) -> u32 {
+        self.send_dir
+    }
+
+    pub fn recv_direction(&self) -> u32 {
+        self.recv_dir
+    }
+
     pub fn send_seq(&self) -> u64 {
         self.send_seq
     }
@@ -660,6 +668,18 @@ impl<'a> HandshakePeer<'a> {
         identity: &'a IdentityKeypair,
         manifest_sha256: &str,
     ) -> Result<Self, CryptoError> {
+        let mut raw = Zeroizing::new([0u8; 32]);
+        rand::RngCore::fill_bytes(&mut OsRng, &mut *raw);
+        Self::new_with_ephemeral(role, invite_code, identity, manifest_sha256, *raw)
+    }
+
+    pub fn new_with_ephemeral(
+        role: PeerRole,
+        invite_code: &str,
+        identity: &'a IdentityKeypair,
+        manifest_sha256: &str,
+        ephemeral_secret_bytes: [u8; 32],
+    ) -> Result<Self, CryptoError> {
         if manifest_sha256.len() != 64 || !manifest_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(CryptoError::InvalidKeyMaterial(
                 "manifest_sha256 must be 64 hex chars".into(),
@@ -667,7 +687,7 @@ impl<'a> HandshakePeer<'a> {
         }
         let mailbox_id = derive_mailbox_id(invite_code)?;
         let pairing_key = derive_pairing_key(invite_code, &mailbox_id)?;
-        let eph_sec = X25519StaticSecret::random_from_rng(OsRng);
+        let eph_sec = X25519StaticSecret::from(ephemeral_secret_bytes);
         let eph_pub = X25519PublicKey::from(&eph_sec).to_bytes();
         Ok(Self {
             role,
