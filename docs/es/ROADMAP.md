@@ -2,6 +2,6 @@
 
 > [Read in English](../../ROADMAP.md)
 
-- **`v0.1.0` (Actual):** Protocolo E2E `X25519` + `Ed25519` + `Scrypt` + `ChaCha20-Poly1305`, relay ciego zero-knowledge, `DisclosureFirewall` determinista anti-evasión, recibos bilaterales Ed25519 verificables offline, servidor MCP (`pactwire mcp`), suite red-team H1–H6 (`pactwire redteam`) y workbench local (`pactwire ui`).
-- **`v0.2.0` (Siguiente):** Perforación NAT P2P directa (WebRTC/QUIC) con respaldo en relay ciego, firma por hardware (Passkey/WebAuthn/YubiKey), modo Noise `XX` / SPAKE2+ y harness de negociación con LLMs en vivo.
-- **`v0.3.0`:** Relays federados con relleno de tráfico, catálogo comunitario de `DisclosureContract` y publicación PyPI vía OIDC Trusted Publisher.
+- **`v0.1.0` (Etiquetada — Base de referencia Python):** Protocolo E2E `pactwire-v1`, relay ciego, firewall de 1 turno, recibos bilaterales Ed25519, servidor MCP y suite H1–H6.
+- **`v0.2.0` (Actual — Binario Único SOTA en Rust):** Reescritura completa en Rust con `#![forbid(unsafe_code)]`, `zeroize` en RAM, ratchet `HKDF-SHA256` por trama (`ATK-13`), padding determinista en cubos potencia de 2 (`PAD-01`), flujo automático fuera de banda con `SignoffQueue` SQLite WAL + `pact_await_signoff`, firewall acumulativo multi-turno (`ATK-11`) + guardia de eco taint (`ATK-12`), fuzzer determinista de 550 casos, relay async `tokio`/`axum`, 5 packs auditados (`pactwire init`), runner LLM opcional (`pactwire agent`) y workbench `script-src 'self'`.
+- **`v0.3.0` (Siguiente):** Firma por hardware (Passkey / WebAuthn / YubiKey FIDO2), perforación NAT directa (QUIC / WebRTC) con respaldo en relay ciego, relays federados multi-salto y publicación en Crates.io + Homebrew.

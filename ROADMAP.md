@@ -2,24 +2,23 @@
 
 > [Leer en Español](docs/es/ROADMAP.md)
 
-## `v0.1.0` — E2E P2P Protocol, Disclosure Firewall, MCP & Break-It Suite *(Current)*
+## `v0.1.0` — Python Reference Baseline *(Tagged)*
 
 - [x] Forward-secret `X25519` + `Ed25519` + `Scrypt` + directional `ChaCha20-Poly1305` E2E protocol (`pactwire-v1`)
-- [x] Zero-knowledge blind mailbox HTTP relay (write-once handshake slots, bounded memory, rate limiting)
-- [x] Deterministic outbound `DisclosureFirewall` (strict field allowlist, numeric bounds, linear `O(n)` anti-evasion DLP)
-- [x] Bilateral Ed25519 human-signed receipts (`pactwire sign` / offline `pactwire verify`) + SHA-256 SQLite audit ledger & WORM anchor
-- [x] Plug-and-play stdio MCP server (`pactwire mcp`) for OpenClaw, Hermes Agent, Claude Code, Codex, and Cursor
-- [x] Adversarial break-it verification suite (`pactwire redteam`, H1–H6, 11/11 blocked) + local 3-column live workbench (`pactwire ui`)
+- [x] Zero-knowledge blind HTTP relay, single-turn `DisclosureFirewall`, bilateral Ed25519 receipts, stdio MCP server, and H1–H6 break-it suite
 
-## `v0.2.0` — Direct NAT Traversal & Hardware Key Signoff *(Next)*
+## `v0.2.0` — SOTA Single-Binary Rust Architecture *(Current)*
 
-- [ ] Optional direct P2P hole-punching transport (WebRTC DataChannel / QUIC) with blind-relay fallback
-- [ ] Passkey / WebAuthn / YubiKey hardware-backed operator signoff (eliminating local `operator.key` file exposure)
-- [ ] Optional Noise `XX` / SPAKE2+ handshake mode for ultra-short verbal 3-word pairing codes
-- [ ] Live-LLM multi-agent negotiation red-team harness (measuring persuasion & exfil resistance across real OpenClaw/Claude/Codex peers)
+- [x] Complete `#![forbid(unsafe_code)]` Rust single-binary rewrite (`zeroize` deterministic RAM wiping, RustCrypto/Dalek primitives)
+- [x] Per-frame symmetric `HKDF-SHA256` chain ratcheting (**H7 / `ATK-13`**) and fixed power-of-2 bucket padding (`512..131072 B`, **H7 / `PAD-01`**)
+- [x] Seamless out-of-band bilateral human signoff wire flow (`SignoffQueue` SQLite WAL + `pactwire sign` + `pact_await_signoff`)
+- [x] Multi-turn cumulative sliding-window DLP (`ATK-11` split-turn & split-Base64) + inbound peer-taint echo guard (`ATK-12`)
+- [x] 550-case deterministic seeded protocol, crypto, firewall, relay, and receipt fuzzer (`tests/fuzz_protocol.rs`)
+- [x] Async `tokio`/`axum` blind relay (`Notify`-based zero-thread long-polling), interactive CLI (`invite`/`join`/`init`), 5 built-in audited contract packs, optional live LLM runner (`pactwire agent`), and hardened `script-src 'self'` 3-column workbench (`pactwire ui`)
 
-## `v0.3.0` — Federated Relay Network & Typed Pact Templates
+## `v0.3.0` — Hardware Signoff, Direct NAT Traversal & Federated Relays *(Next)*
 
-- [ ] Multi-hop / federated blind relays with traffic padding to reduce timing & length metadata leakage
-- [ ] Community library of typed `DisclosureContract` templates (scheduling, freelance SOW, cross-org PR review, incident handoff)
-- [ ] PyPI Trusted Publishing (`uvx pactwire`) via OIDC
+- [ ] Passkey / WebAuthn / YubiKey FIDO2 hardware-backed operator signoff (eliminating local `operator.key` file exposure)
+- [ ] Optional direct P2P hole-punching transport (QUIC / WebRTC DataChannel) with automatic blind-relay fallback
+- [ ] Multi-hop / federated blind relays to obscure client IP addresses and timing correlation
+- [ ] Crates.io & Homebrew formula automated release channels (`brew install CarSanoja/tap/pactwire`)

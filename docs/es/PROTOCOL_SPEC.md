@@ -1,15 +1,18 @@
-# Especificación del Protocolo Pactwire (`pactwire-v1`)
+# Especificación del Protocolo Pactwire (`pactwire-v2`)
 
 > [Read in English](../en/PROTOCOL_SPEC.md)
 
-## 1. Primitivas Criptográficas (Exclusivamente PyCA `cryptography`)
+## 1. Primitivas Criptográficas (RustCrypto & Dalek · `#![forbid(unsafe_code)]`)
 
-- **Identidad de nodo y firma bilateral humana:** `Ed25519` con claves estrictamente separadas (`node.key` vs `operator.key`).
-- **Intercambio efímero (Forward Secrecy):** `X25519` destruyendo la clave privada efímera inmediatamente tras derivar las claves de sesión.
-- **Estiramiento del código de invitación:** `Scrypt(n=2^14, r=8, p=1)` sobre un código de `>= 116` bits de entropía CSPRNG.
-- **Derivación de buzón y claves:** `HKDF-SHA256` produce `mailbox_id` opaco (16 bytes), claves direccionales (`K_init_to_resp`, `K_resp_to_init`) y frase SAS de 4 palabras.
-- **Cifrado autenticado:** `ChaCha20-Poly1305` con nonces monotónicos direccionales (`uint32(dir) || uint64(seq)`) y AAD completo (`protocol|session_id|dir|seq|frame_type`).
+- **Higiene de memoria (`zeroize`):** Todo material secreto se envuelve en `Zeroizing<[u8; 32]>` y se sobrescribe deterministamente en RAM al destruirse.
+- **Identidad de nodo y firma bilateral humana (`ed25519-dalek`):** Claves `Ed25519` estrictamente separadas (`node.key` vs `operator.key`, separación de 4 claves verificada offline).
+- **Intercambio efímero (`x25519-dalek`):** Forward secrecy por sesión; la clave privada efímera se consume (`take()`) y se borra inmediatamente tras derivar el canal.
+- **Estiramiento del código de invitación (`scrypt`):** `Scrypt(log_n=14, r=8, p=1)` sobre un código de `~116` bits de entropía CSPRNG.
+- **Ratchet por trama (`hkdf` + `sha2`):** Cada trama deriva `(frame_key_i, next_chain_key) = HKDF-SHA256(chain_key, salt=transcript_hash, info="pactwire-v2|ratchet|<dir>|<seq>")` — comprometer una clave futura no puede descifrar tramas pasadas (**H7 / `ATK-13`**). El receptor solo avanza el ratchet tras validar MAC, padding y JSON.
+- **Padding determinista en cubos potencia de 2:** Todo JSON se rellena a `[512, 2048, 8192, 32768, 131072]` bytes antes de cifrar con `ChaCha20-Poly1305` — mensajes de 22 B y 400 B ocupan exactamente **`528 B`** en el cable (**H7 / `PAD-01`**).
 
-## 2. Recibo Bilateral Verificable Offline
+## 2. Recibo Bilateral Fuera de Banda Verificable Offline
 
-Cada humano firma `"pactwire-v1|signoff|<pact_sha256>|<role>"` con su propia `operator.key` Ed25519 (distinta de `node.key` y distinta de la clave del par). `pactwire verify --file receipt.json` verifica ambas firmas y hashes sin red ni claves privadas.
+1. El agente guarda la propuesta en `<state_dir>/signoff_queue.sqlite3` (SQLite WAL) sin tocar jamás `operator.key`.
+2. Cada humano firma `"pactwire-v2|signoff|<pact_sha256>|<role>"` desde otro terminal/usuario con `pactwire sign --state-dir <dir> --pact-id <id> --operator-key <ruta>`.
+3. La sesión MCP o CLI (`pact_await_signoff`) recoge la firma automáticamente, la intercambia cifrada E2E, verifica la separación de 4 claves y sella `receipt.json`, verificable 100% offline con `pactwire verify --file receipt.json`.
