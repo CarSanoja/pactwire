@@ -16,23 +16,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  bandit:
-    name: Static Security Analysis (Bandit)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - run: pip install bandit
-      - run: bandit -q -r src
-
   gitleaks:
     name: Secret Scanning (Gitleaks)
+    if: github.event_name != 'schedule' || !github.event.repository.private
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -41,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install verified Gitleaks binary and scan git history
+      - name: Install verified Gitleaks binary and scan full git history
         run: |
           set -euo pipefail
           curl -fsSL -o /tmp/gitleaks.tar.gz \
@@ -51,7 +37,8 @@ jobs:
           /tmp/gitleaks git --redact --verbose .
 
   workflow-supply-chain:
-    name: Workflow & Supply-Chain Audit
+    name: Supply-Chain & Zero-Unsafe Audit
+    if: github.event_name != 'schedule' || !github.event.repository.private
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -59,10 +46,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Enforce SHA-pinned Actions, minimal audited crypto dep, and no dynamic code execution
+      - name: Enforce SHA-pinned Actions, #![forbid(unsafe_code)], and zero unsafe blocks
         run: |
           python3 - <<'PY'
-          import pathlib, re, sys, tomllib
+          import pathlib, re, sys
 
           errors = []
           wf_dir = pathlib.Path(".github/workflows")
@@ -72,37 +59,30 @@ jobs:
           for wf in sorted(wf_dir.glob("*.yml")):
               for lineno, line in enumerate(wf.read_text("utf-8").splitlines(), start=1):
                   if any_uses_re.match(line) and not sha_re.match(line):
-                      errors.append(f"{wf}:{lineno}: action is not pinned to a 40-char SHA -> {line.strip()}")
+                      errors.append(f"{wf}:{lineno}: action not pinned to 40-char SHA -> {line.strip()}")
 
-          pyproject = tomllib.loads(pathlib.Path("pyproject.toml").read_text("utf-8"))
-          runtime_deps = pyproject.get("project", {}).get("dependencies", [])
-          allowed = [d for d in runtime_deps if d.startswith("cryptography")]
-          if len(runtime_deps) != 1 or len(allowed) != 1:
-              errors.append(
-                  f"pyproject.toml: runtime dependencies must be strictly ['cryptography>=...'], got {runtime_deps}"
-              )
+          for root_rs in [pathlib.Path("src/lib.rs"), pathlib.Path("src/main.rs")]:
+              if "#![forbid(unsafe_code)]" not in root_rs.read_text("utf-8"):
+                  errors.append(f"{root_rs}: missing #![forbid(unsafe_code)]")
 
-          forbidden = [
-              (re.compile(r"\beval\s*\("), "eval()"),
-              (re.compile(r"\bexec\s*\("), "exec()"),
-              (re.compile(r"\bimport\s+pickle\b"), "pickle"),
-              (re.compile(r"shell\s*=\s*True"), "shell=True"),
-          ]
-          for src_file in sorted(pathlib.Path("src/pactwire").glob("*.py")):
-              text = src_file.read_text("utf-8")
-              for pattern, label in forbidden:
-                  if pattern.search(text):
-                      errors.append(f"{src_file}: forbidden construct '{label}' detected")
+          unsafe_block_re = re.compile(r"\bunsafe\s*\{|\bunsafe\s+fn\b|\bunsafe\s+impl\b")
+          for src_file in sorted(pathlib.Path("src").glob("*.rs")):
+              if unsafe_block_re.search(src_file.read_text("utf-8")):
+                  errors.append(f"{src_file}: forbidden unsafe construct detected")
+
+          if not pathlib.Path("Cargo.lock").exists():
+              errors.append("Cargo.lock must be committed for reproducible builds")
 
           if errors:
               for err in errors:
                   print(f"ERROR: {err}", file=sys.stderr)
               sys.exit(1)
-          print("Supply-chain invariants verified: SHA-pinned Actions, single audited crypto dep, 0 forbidden APIs.")
+          print("Supply-chain invariants verified: SHA-pinned Actions, #![forbid(unsafe_code)], 0 unsafe blocks, Cargo.lock committed.")
           PY
 
   codeql:
-    name: CodeQL (Python)
+    name: CodeQL (Rust)
+    if: github.event_name != 'schedule' || !github.event.repository.private
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -114,8 +94,7 @@ jobs:
           persist-credentials: false
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          languages: python
-          queries: security-extended,security-and-quality
+          languages: rust
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           output: codeql-results
@@ -124,7 +103,7 @@ jobs:
         if: github.event.repository.private
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codeql-sarif-python
+          name: codeql-sarif-rust
           path: codeql-results/
           retention-days: 14
 

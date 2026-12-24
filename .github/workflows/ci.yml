@@ -14,45 +14,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint-type-test:
-    name: Python ${{ matrix.python-version }}
+  rust-check-test:
+    name: Rust fmt, clippy, tests, 550-case fuzzer & H1-H7 redteam
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install package and dev tools
-        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
-
-      - name: Lint and format check (ruff)
+      - name: Verify Rust toolchain components
         run: |
-          ruff check src tests
-          ruff format --check src tests
+          rustc --version
+          cargo --version
+          rustup component add clippy rustfmt
 
-      - name: Strict static type check (mypy)
-        run: mypy src
-
-      - name: Run test suite with coverage gate
-        run: pytest --cov=pactwire --cov-report=term-missing --cov-fail-under=80
-
-      - name: Verify offline demo and H1-H6 adversarial break-it suite
+      - name: Formatting and strict Clippy lint gate
         run: |
-          pactwire demo
-          pactwire redteam
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run unit, integration, MCP, UI, and 550-case protocol fuzzer tests
+        run: cargo test --locked --all-targets
+
+      - name: Build single-binary release and verify demo, offline verify, and H1-H7 redteam
+        run: |
+          cargo build --release --locked
+          ls -lh target/release/pactwire
+          ./target/release/pactwire demo --out /tmp/receipt.json
+          ./target/release/pactwire verify --file /tmp/receipt.json
+          ./target/release/pactwire redteam
 
   container-hardening:
-    name: Hardened Container Build
+    name: Hardened Non-Root Rust Container
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -60,12 +54,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build container image and verify non-root redteam execution
+      - name: Build container image and verify non-root redteam under read-only rootfs
         run: |
           docker build -t pactwire:ci .
           uid="$(docker run --rm --entrypoint id pactwire:ci -u)"
           test "$uid" = "10001"
-          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges pactwire:ci redteam
+          docker run --rm --read-only --tmpfs /tmp --cap-drop=ALL --security-opt=no-new-privileges pactwire:ci redteam
 
   pr-hygiene:
     name: PR Title & Convention Check

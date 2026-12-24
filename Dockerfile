@@ -1,21 +1,21 @@
-FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
+FROM rust:1.95-slim-bookworm AS builder
 
 WORKDIR /build
-COPY pyproject.toml LICENSE README.md ./
+COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 
-RUN python3 -m pip install --no-cache-dir --prefix=/install .
+RUN cargo build --release --locked
 
-FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
+FROM debian:bookworm-slim AS runtime
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
-RUN groupadd --gid 10001 pactwire \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 pactwire \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin pactwire
 
 WORKDIR /app
-COPY --from=builder /install /usr/local
+COPY --from=builder /build/target/release/pactwire /usr/local/bin/pactwire
 COPY LICENSE NOTICE README.md ./
 
 RUN mkdir -p /var/lib/pactwire \
@@ -26,7 +26,7 @@ USER pactwire
 EXPOSE 8799
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8799/v1/health', timeout=3)"
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8799 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
 
 ENTRYPOINT ["pactwire"]
 CMD ["relay", "--host", "0.0.0.0", "--port", "8799"]

@@ -13,82 +13,85 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-attest:
-    name: Build Distribution & SLSA Provenance
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
+  build-binaries:
+    name: Build Release Binary (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_name: pactwire-linux-x86_64
+          - os: macos-latest
+            target_name: pactwire-macos-aarch64
     steps:
       - name: Checkout tagged release
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Verify fmt, clippy, tests, fuzzer, and build release binary
+        run: |
+          rustup component add clippy rustfmt
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --all-targets
+          cargo build --release --locked
+          ./target/release/pactwire redteam
+
+      - name: Package release archive
+        env:
+          TARGET_NAME: ${{ matrix.target_name }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          cp target/release/pactwire dist/pactwire
+          cp LICENSE NOTICE README.md dist/
+          tar -czf "${TARGET_NAME}-${TAG_NAME}.tar.gz" -C dist pactwire LICENSE NOTICE README.md
+
+      - name: Upload target archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          python-version: "3.12"
+          name: ${{ matrix.target_name }}
+          path: "*.tar.gz"
+          retention-days: 7
 
-      - name: Verify full check suite before building release
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" build
-          ruff check src tests
-          mypy src
-          bandit -q -r src
-          pytest --cov=pactwire --cov-fail-under=80
-          pactwire demo
-          pactwire redteam
+  publish-release:
+    name: Attest SLSA Provenance & Publish GitHub Release
+    needs: build-binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release archives
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Build sdist and wheel
+      - name: Fetch target archives from workflow run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          python -m build
-          (cd dist && sha256sum * > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
+          mkdir -p release-dist
+          gh run download "$RUN_ID" --dir release-dist
+          find release-dist -name '*.tar.gz' -exec mv {} release-dist/ \;
+          find release-dist -mindepth 1 -type d -empty -delete
+          (cd release-dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+          cat release-dist/SHA256SUMS.txt
 
       - name: Generate SLSA Build Provenance Attestation
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: "dist/*"
+          subject-path: "release-dist/*"
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist-packages
-          path: dist/
-          retention-days: 30
-
-      - name: Create GitHub Release with checksums
+      - name: Create GitHub Release with SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG_NAME" dist/* \
+          gh release create "$TAG_NAME" release-dist/* \
             --title "Pactwire $TAG_NAME" \
             --generate-notes
-
-  publish-pypi:
-    name: Publish to PyPI (OIDC Trusted Publisher)
-    needs: build-and-attest
-    if: "!github.event.repository.private && vars.ENABLE_PYPI_PUBLISH == 'true'"
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/pactwire
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Fetch release artifacts via gh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.ref_name }}
-        run: |
-          mkdir -p dist
-          gh release download "$TAG_NAME" --dir dist --pattern '*.whl' --pattern '*.tar.gz'
-      - name: Publish via PyPI Trusted Publisher (zero API tokens)
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: dist/
