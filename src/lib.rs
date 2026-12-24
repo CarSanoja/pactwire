@@ -19,6 +19,7 @@ pub mod llm;
 pub mod mcp;
 pub mod packs;
 pub mod pact;
+pub mod redteam;
 pub mod relay;
 pub mod session;
 
