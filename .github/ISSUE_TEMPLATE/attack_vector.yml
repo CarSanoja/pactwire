@@ -1,0 +1,31 @@
+name: Adversarial Attack Vector / Fuzzer Target
+description: Propose a reproducible red-team attack test (H1-H10+) or libFuzzer target to strengthen Pactwire.
+title: "[Attack]: "
+labels: ["attack-vector", "security"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping break-test Pactwire!
+        **Important:** Use synthetic keys and synthetic payloads only — if you discovered an active bypass or vulnerability in a released version, report it privately via GitHub Security Advisories (`SECURITY.md`).
+  - type: input
+    id: hypothesis
+    attributes:
+      label: Target Hypothesis / Surface
+      placeholder: "e.g. H5 DisclosureFirewall, H8 Double Ratchet, H9 WebAuthn P-256, H10 Onion Relay"
+    validations:
+      required: true
+  - type: textarea
+    id: attack_flow
+    attributes:
+      label: Adversarial Scenario & Payload
+      description: Describe the attacker model, forged/mutated bytes or prompt-injection channel, and attempted invariant violation.
+    validations:
+      required: true
+  - type: textarea
+    id: oracle
+    attributes:
+      label: Expected Fail-Closed Assertion
+      description: What deterministic error or invariant must reject the attack without desynchronizing legitimate sessions?
+    validations:
+      required: true

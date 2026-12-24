@@ -1,0 +1,30 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - dependabot
+  categories:
+    - title: Security & Cryptography
+      labels:
+        - security
+        - sec
+    - title: Adversarial Red-Team & Fuzzing
+      labels:
+        - attack-vector
+        - fuzz
+    - title: Features, Packs & MCP
+      labels:
+        - enhancement
+        - feat
+    - title: Bug Fixes
+      labels:
+        - bug
+        - fix
+    - title: Documentation
+      labels:
+        - documentation
+        - docs
+    - title: Maintenance
+      labels:
+        - "*"

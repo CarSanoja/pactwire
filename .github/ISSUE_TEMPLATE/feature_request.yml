@@ -1,0 +1,18 @@
+name: Feature Request
+description: Propose a new protocol capability, audited DisclosureContract pack, hardware backend, or MCP client recipe.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Security or Workflow Problem Solved
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Deterministic Design
+      description: Explain how this preserves #![forbid(unsafe_code)], fail-closed defaults, zero-knowledge relay boundaries, and human signoff isolation.
+    validations:
+      required: true
