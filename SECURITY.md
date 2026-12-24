@@ -10,17 +10,19 @@ Please **do not** open a public GitHub issue for cryptographic, protocol, or fir
 - Include reproduction steps, exact affected commit/version, and minimal proof-of-concept payload.
 - Initial acknowledgment target: within 48 hours; coordinated disclosure after fix verification.
 
-## Security Guarantees & Cryptographic Scope
+## Security Guarantees & Cryptographic Scope (`v0.3.0`)
 
-- **Memory safety & deterministic RAM zeroization:** Entire crate compiled with `#![forbid(unsafe_code)]`; secret key material wrapped in `Zeroizing<[u8; 32]>` (`zeroize`), wiping ephemeral and ratcheted keys deterministically on drop.
-- **Audited RustCrypto & Dalek primitives only:** `x25519-dalek`, `ed25519-dalek`, `chacha20poly1305`, `hkdf`, `scrypt`, `sha2`, `subtle`. Zero custom elliptic-curve or AEAD math.
-- **Per-frame forward secrecy & traffic padding:** Symmetric `HKDF-SHA256` chain ratchet advances only after MAC + padding + JSON verification; deterministic power-of-2 bucket padding (`512 / 2048 / 8192 / 32768 / 131072 B`) hides payload sizes from the blind relay.
-- **ReDoS-immune multi-turn DLP:** Linear-time Thompson NFA/DFA `regex` engine with NFKC normalization, zero-width stripping, double-URL/Base64/hex/escape decoding, 32 KiB cumulative split-turn detection (`ATK-11`), and inbound peer-taint echo blocking (`ATK-12`).
-- **Separate human operator key required:** `pactwire mcp` never loads `operator.key` or exposes a human signing tool. Keep `operator.key` isolated from agent processes (`0600` under a separate OS user/container).
+- **Memory safety & RAM zeroization:** `#![forbid(unsafe_code)]` across `src/` and `fuzz/fuzz_targets/`; all secret keys wrapped in `Zeroizing<[u8; 32]>`.
+- **Audited RustCrypto & Dalek primitives only:** `x25519-dalek`, `ed25519-dalek`, `p256`, `chacha20poly1305`, `hkdf`, `scrypt`, `sha2`, `subtle`.
+- **Dual-Directional Asymmetric `X25519` Double Ratchet + Bucket Padding:** Forward secrecy per message (`ATK-13`), post-compromise self-healing after full symmetric state theft (`ATK-14`), and power-of-2 bucket padding (`PAD-01`).
+- **Hardware-Backed Operator Signoff:** Supports W3C WebAuthn / Touch ID / Passkey / YubiKey P-256 (`ES256`, enforcing `UP`/`UV` offline), macOS Keychain, and `Scrypt(2^15)` encrypted keystores.
+- **2-Hop Onion Relay Anti-SSRF Guard:** `/v1/forward` strictly rejects any unallowlisted destination with `403 Forbidden` (`ATK-17`).
+- **Continuous & Deterministic Fuzzing:** `1,000` reproducible fuzz mutations (`tests/fuzz_protocol.rs`) + `4` `cargo-fuzz` libFuzzer targets (`fuzz/fuzz_targets/`).
 
 ## Supported Versions
 
 | Version | Supported |
 | --- | :---: |
-| `0.2.x` (Rust single-binary SOTA) | Yes |
-| `0.1.x` (Python reference baseline) | Security fixes only |
+| `0.3.x` (Rust SOTA — Double Ratchet + WebAuthn P-256 + 2-Hop Onion + libFuzzer) | Yes |
+| `0.2.x` (Rust single-binary baseline) | Security fixes only |
+| `0.1.x` (Python reference baseline) | End of life |

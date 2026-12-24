@@ -1,15 +1,14 @@
-# Modelo de Amenazas y Análisis Adversario (`pactwire-v2`)
+# Modelo de Amenazas y Análisis Adversario (`pactwire-v3`)
 
 > [Read in English](../en/THREAT_MODEL.md)
 
-- **Relay ciego curioso (H1 y H7):** Jamás ve códigos, identidades ni texto claro (`0` fugas); el padding en cubos potencia de 2 (`512 / 2048 / 8192 / 32768 / 131072 B`) oculta la longitud exacta del payload (`PAD-01`).
-- **Relay malicioso / MITM activo (H2):** Slots de handshake write-once (`409`), AEAD + firmas Ed25519, nonces direccionales monotónicos, AAD completo y avance atómico del ratchet (`5/5` rechazados + 300 mutaciones de fuzzer).
-- **Compromiso de claves en RAM o post-sesión (H3 y H7):** `#![forbid(unsafe_code)]`, borrado determinista `zeroize`, claves efímeras `X25519` destruidas (`FS-01`) y ratchet `HKDF-SHA256` por trama que impide descifrar tramas pasadas con una clave futura (`ATK-13`).
-- **Agente remoto inyectando prompts (H4):** Entrada marcada `UNTRUSTED_REMOTE_PEER`; `DisclosureFirewall` con regex NFA/DFA lineal sin ReDoS, de-ofuscación multicapa (NFKC, zero-width, doble URL, `\uXXXX`, Base64, hex, invertido), **ventana acumulativa multi-turno de 32 KiB** contra exfiltración partida en varios turnos (`ATK-11`) y **guardia de eco taint del par** contra IBANs/URLs inyectados (`ATK-12`) (`6/6` bloqueados antes de cifrar + 150 casos de fuzzer).
-- **Falsificación de recibos o autofirma del agente (H5):** `pactwire mcp` nunca carga `operator.key` ni expone herramientas de firma; `SignoffQueue` SQLite WAL aísla la firma en `pactwire sign`; `verify_receipt()` exige separación de 4 claves y rechaza alteraciones de 1 bit offline (`3/3` rechazados + 50 casos de fuzzer).
+- **Relay ciego y correlación de metadatos (H1, H7, H10):** `mailbox_id` opaco, relleno en cubos potencia de 2 (`528B`/`2064B`), **enrutamiento onion `X25519` de 2 saltos** (el relay de entrada ve `0` buzones y el de salida no ve tu IP) o **modo P2P directo** con respaldo automático al relay.
+- **MITM activo y abuso SSRF (H2, H10):** Slots write-once (`409`), AAD incluyendo claves `dh_pub_hex`, rollback atómico del Double Ratchet y lista blanca estricta `--allow-forward` (`403` ante `169.254.169.254`).
+- **Compromiso de RAM durante o tras la sesión (H3, H7, H8):** `#![forbid(unsafe_code)]`, `zeroize`, destrucción efímera (`FS-01`), ratchet por trama (`ATK-13`) y **Double Ratchet asimétrico `X25519`** con auto-curación tras robo total del estado simétrico (`ATK-14`).
+- **Inyección de prompts del par remoto (H4):** `UNTRUSTED_REMOTE_PEER`, regex NFA/DFA lineal sin ReDoS, ventana acumulativa multi-turno de `32 KiB` (`ATK-11`) y guardia de eco taint (`ATK-12`).
+- **Robo de `operator.key` por agente en el mismo usuario OS (H5, H9):** Mitigado mediante **keystore cifrado `Scrypt(2^15)` (`--encrypted`)**, **macOS Keychain (`--keychain`)** o **firma por hardware WebAuthn P-256 / Touch ID / Passkey / YubiKey (`--webauthn`)** verificada offline (`UP`/`UV`).
 
-## Límites Honestos (Fuera de Alcance)
+## Fronteras Honestas
 
-- Un agente con shell en el mismo usuario OS que posee `operator.key` puede leer dicho archivo (aísla `operator.key` en otro usuario o contenedor; soporte Passkey/YubiKey planeado en `v0.3.0`).
-- El relay aún observa timestamps, nivel de cubo e IP de origen (relays multi-salto planeados en `v0.3.0`).
-- Persuasión semántica dentro de los límites permitidos por el contrato (mitigada por la revisión y firma humana Ed25519 final).
+- Un adversario global vigilando simultáneamente entrada y salida de un túnel de 2 saltos aún puede correlacionar tiempos de paquetes.
+- La persuasión semántica dentro de los límites permitidos del contrato se mitiga con la revisión y firma humana bilateral final.

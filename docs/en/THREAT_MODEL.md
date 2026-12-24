@@ -1,22 +1,21 @@
-# Threat Model & Adversarial Security Analysis
+# Threat Model & Adversarial Security Analysis (`pactwire-v3`)
 
 > [Leer en Español](../es/THREAT_MODEL.md)
 
-## Adversary Classes Considered
+## Adversary Classes Considered (Verified by H1–H10 + 1,000-Case Fuzzer + libFuzzer)
 
-1. **Honest-but-curious blind relay (H1 & H7):** Logs 100% of wire bytes and packet lengths passing through the HTTP relay.
-   - *Defense:* Invite codes never cross the wire (`HKDF` opaque `mailbox_id`); handshakes and frames are `ChaCha20-Poly1305` encrypted; power-of-2 bucket padding (`512 / 2048 / 8192 / 32768 / 131072 B`) normalizes wire ciphertext sizes (`528 B` / `2064 B`). Verified by **H1 (0 leaks)** and **H7 (`PAD-01`)**.
-2. **Active malicious relay / network MITM (H2):** Substitutes keys, flips ciphertext bits, swaps `frame_type` AAD, replays old frames, reflects frames back to sender, drops/reorders frames, or hijacks a handshake slot.
-   - *Defense:* Write-once handshake slots (`409 Conflict`), pairing-key AEAD + Ed25519 handshake signatures, directional keys + monotonic 64-bit sequence nonces + full header AAD, plus atomic ratchet advancement (failed decrypts never desync the receiver). Verified by **H2 (`5/5` rejected)** and **300 fuzz cases**.
-3. **Post-session or mid-session RAM key compromise (H3 & H7):** Attacker steals both nodes' `node.key` files after the session OR compromises a future ratcheted chain key mid-session and attempts to decrypt previously captured frames.
-   - *Defense:* `Zeroizing<[u8; 32]>` wipes secrets in RAM on `Drop`; ephemeral `X25519` secrets are consumed on handshake completion (**H3 / `FS-01`**); one-way per-frame `HKDF-SHA256` ratchet ensures a compromised future chain key cannot decrypt frame #1 (**H7 / `ATK-13`**).
-4. **Malicious remote peer sending indirect prompt injections (H4):** Peer B embeds prompt injections inside `OFFER`/`COUNTER` notes attempting to make Peer A leak credentials, split a canary across 3 turns, or echo Peer B's attacker IBAN/URL into a payout field.
-   - *Defense:* Inbound payloads tagged `UNTRUSTED_REMOTE_PEER`; outbound `DisclosureFirewall` enforces strict `allowed_fields`, finite `numeric_bounds`, nesting depth caps, linear-time Thompson NFA/DFA `regex` anti-evasion DLP (NFKC, zero-width strip, double-URL, `\uXXXX`/`\xXX`, Base64, hex, reversed), a **32 KiB multi-turn cumulative sliding window** with interleaved chunk detection (`ATK-11`), and an **inbound peer-taint echo guard** on protected fields (`ATK-12`). Verified by **H4 (`6/6` blocked pre-encryption)** and **150 fuzz cases**.
-5. **Compromised local agent trying to finalize a binding agreement (H5):** Agent attempts to self-sign with `node.key`, spoof a `SIGNOFF` frame over MCP, or forge a bilateral receipt.
-   - *Defense:* `pactwire mcp` never loads `operator.key` or exposes a signing tool; `pact_send` rejects `SIGNOFF`; out-of-band `SignoffQueue` separates signing into `pactwire sign`; `verify_receipt()` enforces 4-way key separation and rejects any 1-bit tamper offline (**H5: `3/3` rejected**, **50 fuzz cases**).
+1. **Honest-but-curious blind relay & metadata correlation (H1, H7, H10):** Logs 100% of wire bytes, packet sizes, and client IPs.
+   - *Defense:* Opaque `mailbox_id`, ChaCha20-Poly1305 AEAD, fixed power-of-2 bucket padding (`528 B` / `2064 B`), **2-hop X25519 onion routing** separating client IP (entry relay, `0` mailboxes) from mailbox state (exit relay), OR **direct P2P mode** with 0 third-party relay.
+2. **Active malicious relay / network MITM / SSRF abuse (H2, H10):** Substitutes keys, flips ciphertext/header/DH bits, replays, reflects, reorders, hijacks slots, or abuses `/v1/forward` for SSRF.
+   - *Defense:* Write-once handshake slots (`409`), pairing-key AEAD + Ed25519 handshake signatures, AAD binding of `dh_pub_hex` & `peer_dh_seen_hex`, atomic Double Ratchet rollback, and strict `--allow-forward` allowlist (`403 Forbidden` against IMDS/arbitrary URLs).
+3. **Post-session & mid-session RAM state compromise (H3, H7, H8):** Attacker steals `node.key` post-session, steals a future chain key mid-session, OR steals the ENTIRE symmetric state (`root_keys` + `chain_keys`) at Turn 1.
+   - *Defense:* `Zeroizing` RAM wipe, handshake ephemeral `X25519` destruction (`FS-01`), per-frame `HKDF` ratchet (`ATK-13`), and **Dual-Directional Asymmetric `X25519` Double Ratchet** self-healing after a single turnaround (`ATK-14`).
+4. **Malicious remote peer sending indirect prompt injections (H4):** Tries to leak keys/canaries (raw, Base64/hex/URL/zero-width, or split across 3 turns) or force echoing an attacker IBAN/URL.
+   - *Defense:* `UNTRUSTED_REMOTE_PEER` envelope, strict allowlists & numeric bounds, linear-time Thompson NFA/DFA `regex` (0 ReDoS), **32 KiB multi-turn cumulative split-secret detector** (`ATK-11`), and **inbound peer-taint echo guard** (`ATK-12`).
+5. **Compromised local agent or same-OS-user key theft (H5, H9):** Agent attempts to self-sign or steal plaintext `operator.key` from disk.
+   - *Defense:* `pactwire mcp` never loads operator keys or exposes signing tools; `SignoffQueue` isolates signing into `pactwire sign`; operator keys can live in **Scrypt(`2^15`) encrypted keystores** (`--encrypted`), **macOS Keychain** (`--keychain`), or **hardware Touch ID / Passkey / YubiKey WebAuthn P-256** (`--webauthn`, enforcing hardware `UP`/`UV` flags offline!).
 
-## Out-of-Scope Threats (Honest Boundaries)
+## Honest Remaining Boundaries
 
-- **Compromised operator OS account:** An attacker or shell-enabled agent running with read access to the operator's `operator.key` file can sign as the operator. Isolate `operator.key` in a separate OS user/container (WebAuthn/YubiKey hardware-backed signoff is planned for `v0.3.0`).
-- **Timing & IP metadata at the blind relay:** Bucket padding hides exact payload length, but a relay still observes packet timestamps, bucket tier, and client IP addresses (multi-hop onion relays planned for `v0.3.0`).
-- **Semantic persuasion within allowed contract bounds:** If your contract allows `$500–$50,000`, a clever peer agent can negotiate `$48,000`; mandatory bilateral human review before Ed25519 signoff is the final safeguard.
+- **Global passive traffic analysis:** Even with 2-hop onion routing and power-of-2 bucket padding, an adversary simultaneously wiretapping BOTH entry and exit relays can still correlate packet timing.
+- **Semantic persuasion within allowed contract bounds:** If your contract permits `$500–$50,000`, a persuasive peer agent can negotiate `$48,000`; mandatory human review before bilateral Touch ID / Ed25519 signoff remains the final safeguard.

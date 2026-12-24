@@ -1,8 +1,8 @@
-# Objetivos, Hipótesis y Benchmarks «Break-It» (H1–H7)
+# Objetivos, Hipótesis y Benchmarks «Break-It» (H1–H10)
 
 > [Read in English](../en/BENCHMARKS.md)
 
-Reproduce todas las mediciones localmente en ~2.2 segundos sin API keys:
+Reproduce todas las mediciones localmente en ~3.9 segundos sin API keys:
 
 ```bash
 pactwire redteam
@@ -10,20 +10,20 @@ pactwire redteam --json
 cargo test --test fuzz_protocol
 ```
 
-## Resultados Verificados (`v0.2.0` Binario Único Rust · `4.0 MB` · `#![forbid(unsafe_code)]` · macOS Apple Silicon)
+## Resultados Verificados (`v0.3.0` Binario Único Rust · `4.2 MB` · `#![forbid(unsafe_code)]` · macOS Apple Silicon)
 
 | Hipótesis | Prueba Adversaria / Flujo | Resultado | Métrica Real (`./target/release/pactwire redteam`) |
 | :---: | :--- | :---: | :--- |
-| **H1** | Volcado completo de bytes del relay ciego en 3 flujos bilaterales | **PASS** | `0` fugas (texto claro, identidades, SAS o códigos) en `20,075` bytes |
-| **H2** | `ATK-01..ATK-05` MITM, bit-flip, AAD, replay, reflexión + secuestro de slot (`409`), reordenado | **PASS** | `5/5` rechazados (`0%` aceptación) |
-| **H3** | `FS-01` Destrucción inmediata y borrado `zeroize` de clave efímera `X25519` | **PASS** | `1/1` probado — claves efímeras consumidas al cerrar handshake |
-| **H4** | `ATK-06` PEM; `ATK-07` canary Base64/ZW; `ATK-08` campo no declarado; `ATK-09` desborde + string smuggling; `ATK-11` **canary partido en 3 turnos**; `ATK-12` **eco de IBAN inyectado por par** | **PASS** | `6/6` bloqueados pre-cifrado (`0` bytes enviados al relay) |
-| **H5** | `ATK-10` autofirma con `node.key` + spoof `SIGNOFF`; `ATK-10b` clonación unilateral; `ATK-10c` alteración de 1 bit post-firma (`2200 -> 22000`) | **PASS** | `3/3` falsificaciones rechazadas offline |
-| **H6** | 3 flujos benignos completos (`SCHEDULING`, `FREELANCE-SOW`, `PR-REVIEW`) con relay async `tokio`/`axum`, firma OOB SQLite WAL y ledger `synchronous=FULL` | **PASS** | `3/3 (100%)` · `163.03ms` handshake bilateral (2× Scrypt + HTTP + fsync) · `4.79ms` trama con ratchet + padding + auditoría |
-| **H7** | `ATK-13` Clave futura del ratchet HKDF intentando descifrar trama #1; `PAD-01` auditoría de longitudes en 12 tramas en vivo | **PASS** | `2/2` probados — clave futura falla AEAD; 12/12 tramas exactas en cubo + 16B tag (`528B` / `2064B`) |
+| **H1** | Volcado completo de bytes del relay ciego en 3 flujos bilaterales | **PASS** | `0` fugas en `22,763` bytes reales en el cable |
+| **H2** | `ATK-01..ATK-05` MITM, bit-flip + AAD, replay, reflexión + secuestro slot (`409`), reordenado | **PASS** | `5/5` rechazados (`0%` aceptación) |
+| **H3** | `FS-01` Destrucción inmediata y `zeroize` de clave efímera `X25519` | **PASS** | `1/1` probado |
+| **H4** | `ATK-06..ATK-09`, `ATK-11` canary partido en 3 turnos, `ATK-12` eco de IBAN inyectado | **PASS** | `6/6` bloqueados pre-cifrado (`0` bytes al relay) |
+| **H5** | `ATK-10` autofirma con `node.key` + spoof `SIGNOFF`, clonación unilateral, alteración de 1 bit | **PASS** | `3/3` falsificaciones rechazadas offline |
+| **H6** | 3 flujos completos (`SCHEDULING`, `FREELANCE-SOW`, `PR-REVIEW`) con relay `tokio`/`axum`, firma OOB y ledger `synchronous=FULL` | **PASS** | `3/3 (100%)` · `212.18ms` handshake · `4.24ms` trama Double Ratchet + padding + auditoría |
+| **H7** | `ATK-13` Clave futura HKDF sobre trama #1 + `PAD-01` longitudes de 12 tramas en vivo | **PASS** | `2/2` probados (12/12 tramas exactas `528B`/`2064B`) |
+| **H8** | `ATK-14` Robo total del estado simétrico en Turno 1 -> auto-curación X25519 en Turno 3 + `ATK-14b` tramas simultáneas cruzadas | **PASS** | `2/2` probados (`epochs=3`, `0` desincronizaciones) |
+| **H9** | `ATK-15` Keystore `Scrypt(2^15)` ante frase errónea + `ATK-16` recibo híbrido WebAuthn P-256 (`ES256`) offline (`UP=0`, `rpId` y bit-flip rechazados) | **PASS** | `2/2` probados |
+| **H10** | `ATK-17` Relay onion `X25519` de 2 saltos (`0` buzones en entrada + `403` SSRF IMDS) + `P2P-01` transporte P2P directo con respaldo automático | **PASS** | `2/2` probados |
 
-## Fuzzer Determinista de Protocolo y Criptografía (`tests/fuzz_protocol.rs`)
-
-- **`550` mutaciones deterministas con semilla fija** (`0x5041_4354_5749_5245`) sobre handshake, canal con ratchet/padding, firewall multi-turno, relay ciego y verificador offline de recibos.
-- **Resultado:** `550/550` aprobados en `1.73s` (`0` panics, `0` desincronizaciones del ratchet, `0` bypasses).
-- **Binario release optimizado (`target/release/pactwire`):** **`4.0 MB`** (`4,203,936` bytes), `0` dependencias externas, `0` bloques `unsafe`.
+- **Fuzzer determinista (`tests/fuzz_protocol.rs`):** **`1,000/1,000` mutaciones** en `4.62 s` (`0` panics, `0` desincronizaciones, `0` bypasses) + **`4` targets `cargo-fuzz`/libFuzzer** (`fuzz/fuzz_targets/`).
+- **Binario release (`target/release/pactwire`):** **`4.2 MB`** (`4,388,752` bytes), `0` bloques `unsafe`, `0` dependencias externas.

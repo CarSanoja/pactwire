@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="Pactwire v0.2.0 End-to-End Encrypted Protocol Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="Pactwire v0.3.0 Zero-Trust Protocol Architecture">
   <defs>
     <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#10B981"/>
@@ -9,31 +9,31 @@
   </defs>
 
   <rect width="1200" height="500" rx="16" fill="#080D16" stroke="#1E2D45" stroke-width="2"/>
-  <text x="40" y="42" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700">Pactwire v0.2.0 Architecture — Zero-Trust Single-Binary Rust Protocol</text>
-  <text x="40" y="64" fill="#8EA1BD" font-family="ui-monospace, monospace" font-size="12">PERSON A LAPTOP (LEFT)  ◀── RATCHETED 528B-PADDED AEAD OVER ASYNC RELAY (CENTER) ──▶  PERSON B LAPTOP (RIGHT)</text>
+  <text x="40" y="42" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700">Pactwire v0.3.0 Architecture — Double Ratchet + 2-Hop Onion + Hardware Signoff</text>
+  <text x="40" y="64" fill="#8EA1BD" font-family="ui-monospace, monospace" font-size="12">PERSON A LAPTOP (LEFT)  ◀── X25519 DOUBLE RATCHET + 528B PAD + 2-HOP ONION / DIRECT P2P ──▶  PERSON B LAPTOP (RIGHT)</text>
 
   <rect x="36" y="88" width="330" height="236" rx="12" fill="#0E1726" stroke="#38BDF8" stroke-width="1.8"/>
   <text x="54" y="114" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">PERSON A — LOCAL TRUST BOUNDARY</text>
   <rect x="54" y="128" width="294" height="54" rx="8" fill="#102036" stroke="#254261"/>
   <text x="68" y="150" fill="#E2E8F0" font-family="sans-serif" font-size="13" font-weight="600">Alice's Agent (OpenClaw / Claude / Hermes)</text>
-  <text x="68" y="169" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">MCP stdio · NEVER touches operator.key</text>
+  <text x="68" y="169" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">MCP stdio · NEVER touches operator keys</text>
 
   <rect x="54" y="194" width="294" height="54" rx="8" fill="#1E1118" stroke="#EF4444" stroke-opacity="0.75"/>
   <text x="68" y="216" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="12" font-weight="700">MULTI-TURN DLP &amp; TAINT FIREWALL</text>
   <text x="68" y="235" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10.5">32KiB split-turn · Peer-echo guard · NFA</text>
 
   <rect x="54" y="260" width="294" height="48" rx="8" fill="#0C211E" stroke="#10B981"/>
-  <text x="68" y="281" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">Zeroize X25519 + HKDF Ratchet + Pad</text>
-  <text x="68" y="298" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">Per-frame FS · 512..131072B buckets</text>
+  <text x="68" y="281" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">Zeroize X25519 Double Ratchet + Pad</text>
+  <text x="68" y="298" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">PCS self-healing · Crossing-frame safe</text>
 
   <rect x="424" y="112" width="352" height="188" rx="12" fill="#0B1920" stroke="#10B981" stroke-width="2"/>
-  <text x="600" y="142" text-anchor="middle" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="13" font-weight="700">ASYNC TOKIO/AXUM BLIND RELAY</text>
-  <text x="600" y="166" text-anchor="middle" fill="#CBD5E1" font-family="sans-serif" font-size="13">Zero-thread Notify long-poll · Write-once</text>
+  <text x="600" y="142" text-anchor="middle" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="13" font-weight="700">2-HOP X25519 ONION RELAY / DIRECT P2P</text>
+  <text x="600" y="166" text-anchor="middle" fill="#CBD5E1" font-family="sans-serif" font-size="13">Entry (0 state) → Exit (0 IP) · 403 SSRF</text>
   <rect x="444" y="182" width="312" height="98" rx="8" fill="#071017" stroke="#193843"/>
-  <text x="458" y="204" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11">Sees ONLY:</text>
-  <text x="458" y="224" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">- opaque mailbox_id = HKDF(invite)</text>
-  <text x="458" y="242" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">- fixed 528B / 2064B AEAD ciphertexts</text>
-  <text x="458" y="264" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="10.5">0 plaintext · 0 identities · 0 lengths</text>
+  <text x="458" y="204" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11">Zero-Knowledge Isolation:</text>
+  <text x="458" y="224" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">- Entry sees IP + allowlisted exit only</text>
+  <text x="458" y="242" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">- Exit sees mailbox_id + 528B/2064B pad</text>
+  <text x="458" y="264" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="10.5">Or Direct P2P with auto relay fallback</text>
 
   <rect x="834" y="88" width="330" height="236" rx="12" fill="#17140E" stroke="#F59E0B" stroke-width="1.8"/>
   <text x="852" y="114" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">PERSON B — LOCAL TRUST BOUNDARY</text>
@@ -46,19 +46,19 @@
   <text x="866" y="235" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10.5">Independent contract &amp; echo guard</text>
 
   <rect x="852" y="260" width="294" height="48" rx="8" fill="#0C211E" stroke="#10B981"/>
-  <text x="866" y="281" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">Zeroize X25519 + HKDF Ratchet + Pad</text>
-  <text x="866" y="298" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">Atomic ratchet · Strict seq &amp; AAD</text>
+  <text x="866" y="281" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">Zeroize X25519 Double Ratchet + Pad</text>
+  <text x="866" y="298" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">Atomic rollback · DH bound in AAD</text>
 
   <line x1="366" y1="206" x2="422" y2="206" stroke="#10B981" stroke-width="2.5" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
   <line x1="776" y1="206" x2="832" y2="206" stroke="#10B981" stroke-width="2.5" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
 
   <rect x="36" y="362" width="1128" height="92" rx="12" fill="#0E1726" stroke="#F59E0B" stroke-width="1.6"/>
-  <text x="58" y="390" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="13" font-weight="700">AUTOMATIC OUT-OF-BAND BILATERAL HUMAN SIGNOFF (SQLITE WAL QUEUE) &amp; OFFLINE RECEIPT</text>
-  <text x="58" y="414" fill="#E2E8F0" font-family="sans-serif" font-size="13.5">Humans run `pactwire sign` in isolated terminal → `pact_await_signoff` exchanges E2E SIGNOFF → seals identical `receipt.json`</text>
-  <text x="58" y="436" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11.5">pactwire verify --file receipt.json (0 network · 4-way key separation) · SHA-256 SQLite WAL Audit Ledger &amp; WORM Anchor</text>
+  <text x="58" y="390" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="13" font-weight="700">HARDWARE WEBAUTHN P-256 (TOUCH ID / YUBIKEY) · MACOS KEYCHAIN · SCRYPT KEYSTORE</text>
+  <text x="58" y="414" fill="#E2E8F0" font-family="sans-serif" font-size="13.5">Humans sign via `--webauthn`, `--keychain`, or `--encrypted` → `pact_await_signoff` seals offline-verifiable `receipt.json`</text>
+  <text x="58" y="436" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11.5">pactwire verify --file receipt.json (0 network · Ed25519 + W3C WebAuthn ES256) · SHA-256 SQLite WAL Audit Ledger</text>
 
   <line x1="201" y1="324" x2="201" y2="360" stroke="#F59E0B" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arr-a)"/>
   <line x1="999" y1="324" x2="999" y2="360" stroke="#F59E0B" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arr-a)"/>
 
-  <text x="40" y="482" fill="#64748B" font-family="ui-monospace, monospace" font-size="11.5">Pactwire v0.2.0 · 4.0MB Rust binary (#![forbid(unsafe_code)]) · H1-H7 17/17 blocked · 550 fuzz cases · 4.79ms audited E2E frame</text>
+  <text x="40" y="482" fill="#64748B" font-family="ui-monospace, monospace" font-size="11.5">Pactwire v0.3.0 · 4.2MB Rust (#![forbid(unsafe_code)]) · H1-H10 23/23 blocked · 1,000 fuzz + 4 libFuzzer · 4.24ms audited frame</text>
 </svg>

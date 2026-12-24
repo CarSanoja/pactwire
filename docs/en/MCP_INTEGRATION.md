@@ -2,47 +2,41 @@
 
 > [Leer en Español](../es/MCP_INTEGRATION.md)
 
-## 1. One-Command Workspace & Client Setup
+## 1. One-Command Setup
 
 ```bash
-# Scaffold .pactwire/contract.json + client MCP config in one command:
-pactwire init --client claude   --pack freelance_sow --relay http://127.0.0.1:8799
-# Supported --client values: claude, openclaw, hermes, cursor, codex
-# Supported --pack values:   scheduling, freelance_sow, pr_review, incident_handoff, dataset_exchange
+pactwire init --client claude --pack freelance_sow --relay http://127.0.0.1:8799
+# --client: claude | openclaw | hermes | cursor | codex
+# --pack:   scheduling | freelance_sow | pr_review | incident_handoff | dataset_exchange
 ```
 
-## 2. Run a Zero-Knowledge Blind Relay (Async `tokio`/`axum`)
+## 2. Run 1-Hop, 2-Hop Onion Relay, or Direct P2P
 
 ```bash
-# Local / LAN
+# Single blind relay
 pactwire relay --host 127.0.0.1 --port 8799
 
-# Or hardened non-root Rust Docker container (uid 10001, read-only rootfs)
-docker build -t pactwire:local .
-docker run --rm --read-only --tmpfs /tmp --cap-drop=ALL --security-opt=no-new-privileges \
-  -p 8799:8799 pactwire:local
+# Or 2-hop X25519 onion entry relay forwarding ONLY to allowlisted exit relay (SSRF-safe)
+pactwire relay --host 127.0.0.1 --port 8790 --allow-forward http://127.0.0.1:8799
+pactwire mcp --relay http://127.0.0.1:8799 --entry-relay http://127.0.0.1:8790 --state-dir ~/.pactwire
+
+# Or Direct P2P (0 third-party relay) with automatic blind-relay fallback
+pactwire invite --direct-bind 0.0.0.0:8800 --pack freelance_sow
+pactwire join <invite_code> --direct-url http://<peer-lan-ip>:8800 --relay http://127.0.0.1:8799
 ```
 
-## 3. Exposed MCP Tools (`9` Tools · Structural Signing Isolation)
+## 3. Hardware-Backed Out-of-Band Human Signoff (Zero Plaintext `operator.key`)
 
-| Tool | `readOnlyHint` | Purpose |
-| --- | :---: | --- |
-| `pact_create_invite` | `false` | Creates `~116-bit` invite code bound to a built-in pack or custom `DisclosureContract` |
-| `pact_join_invite` | `false` | Joins peer invite code and completes forward-secret `X25519+Ed25519` handshake |
-| `pact_await_peer` | `true` | Waits for responder handshake and returns matching 4-word SAS phrase |
-| `pact_send` | `false` | Sends `OFFER`/`COUNTER`/`MSG`/`ACCEPT`/`REJECT` through multi-turn `DisclosureFirewall` (rejects `SIGNOFF`) |
-| `pact_poll` | `true` | Long-polls encrypted peer frames, updates peer-taint echo guard, tags `UNTRUSTED_REMOTE_PEER` |
-| `pact_propose_agreement` | `false` | Validates canonical terms, queues proposal in OOB `SignoffQueue`, returns exact `pactwire sign` CLI command |
-| `pact_await_signoff` | `true` | Watches local OOB `SignoffQueue` + relay until both humans sign, exchanges E2E `SIGNOFF`, and returns sealed `BilateralReceipt` |
-| `pact_status` | `true` | Inspects SAS phrase, firewall stats, pending proposals, and sealed receipts |
-| `pact_verify_receipt` | `true` | 100% offline Ed25519 verification of any `BilateralReceipt` JSON |
+```bash
+# Option A (Best): Hardware Touch ID / Passkey / YubiKey (W3C WebAuthn P-256 ES256)
+pactwire sign --state-dir ~/.pactwire --pact-id pact-... --webauthn
 
-## 4. Seamless Out-of-Band Human Signoff Flow (Zero Copy-Paste)
+# Option B: macOS OS-locked Keychain (0 key files on disk)
+pactwire sign --state-dir ~/.pactwire --pact-id pact-... --keychain carlos-operator
 
-1. Agent calls `pact_propose_agreement` -> writes pending proposal into `<state_dir>/signoff_queue.sqlite3` and immediately calls `pact_await_signoff`.
-2. Human operator inspects the proposal and signs in a **separate terminal / OS user**:
-   ```bash
-   pactwire sign --state-dir /path/to/.pactwire --list
-   pactwire sign --state-dir /path/to/.pactwire --pact-id pact-... --operator-key ~/.pactwire-operator/operator.key
-   ```
-3. The running `pactwire mcp` server automatically picks up the verified `HumanSignoff` from SQLite WAL (without ever accessing `operator.key`), encrypts it over the ratcheted E2E channel, verifies the peer's human signoff, seals `receipt.json`, and returns it cleanly to the agent.
+# Option C: Cross-platform Scrypt(2^15)+ChaCha20-Poly1305 passphrase-encrypted keystore
+export PACTWIRE_KEYSTORE_PASSPHRASE="your-long-passphrase"
+pactwire sign --state-dir ~/.pactwire --pact-id pact-... --operator-key ~/.pactwire-operator/operator.key.enc --encrypted
+```
+
+The running `pactwire mcp` server (`pact_await_signoff`) automatically picks up the verified signoff from `<state_dir>/signoff_queue.sqlite3`, exchanges encrypted `SIGNOFF` frames over the X25519 Double Ratchet, and seals an offline-verifiable `receipt.json` (`pactwire verify --file receipt.json`).

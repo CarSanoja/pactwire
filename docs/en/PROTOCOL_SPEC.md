@@ -1,4 +1,4 @@
-# Pactwire Protocol Specification (`pactwire-v2`)
+# Pactwire Protocol Specification (`pactwire-v3`)
 
 > [Leer en Español](../es/PROTOCOL_SPEC.md)
 
@@ -6,54 +6,31 @@
 
 | Primitive | Crate / Algorithm | Purpose |
 | --- | --- | --- |
-| Memory Hygiene | `zeroize` (`Zeroizing<[u8; 32]>`) | Deterministically wipes key material in RAM on `Drop` |
-| Long-term Identity & Human Pact Signoff | `ed25519-dalek` (`Ed25519`) | Distinct `node.key` (transport) vs `operator.key` (human pact signoff) |
-| Ephemeral Key Exchange | `x25519-dalek` (`X25519`) | Per-session forward secrecy; `Option<StaticSecret>` consumed & zeroized on completion |
-| Invite Stretching | `scrypt` (`log_n=14, r=8, p=1`) | Derives 32-byte handshake AEAD key `K_pair` from `~116-bit` invite code |
-| Key, Mailbox & Ratchet Derivation | `hkdf` + `sha2` (`HKDF-SHA256`) | Opaque 16-byte `mailbox_id`, directional root chain keys, per-frame ratchet, 4-word SAS |
-| Authenticated Encryption | `chacha20poly1305` | Handshake bundle AEAD & ratcheted directional transport frames |
-| Constant-Time Comparisons | `subtle` | Side-channel-resistant digest & public-key checks |
+| Memory Hygiene | `zeroize` (`Zeroizing<[u8; 32]>`) | Deterministically wipes all secret keys in RAM on `Drop` |
+| Long-Term Node Identity & Software Signoff | `ed25519-dalek` (`Ed25519`) | Distinct `node.key` (transport) vs encrypted/Keychain `operator.key` |
+| Hardware Passkey / FIDO2 Signoff | `p256` (`ECDSA-P256-SHA256` / W3C WebAuthn `ES256`) | Offline-verified hardware Touch ID / Passkey / YubiKey signoff (`UP`/`UV`, `rpIdHash`, `challenge`) |
+| Ephemeral Key Exchange & Double Ratchet | `x25519-dalek` (`X25519`) | Handshake forward secrecy (`FS-01`) + Dual-Directional X25519 Double Ratchet (`H8`) + 2-hop onion routing (`H10`) |
+| Invite & Keystore Stretching | `scrypt` (`log_n=14` pairing / `log_n=15` keystore) | Derives `K_pair` from `~116-bit` invite code and wraps `operator.key.enc` |
+| Key, Mailbox & Ratchet Derivation | `hkdf` + `sha2` (`HKDF-SHA256`) | Opaque 16-byte `mailbox_id`, directional root keys, per-frame chain ratchet, 4-word SAS |
+| Authenticated Encryption | `chacha20poly1305` | Handshake AEAD, ratcheted transport frames, onion hops, and encrypted keystore |
+| Constant-Time Comparisons | `subtle` | Side-channel-resistant digest, challenge, and key comparisons |
 
-## 2. Invite & Mailbox Opacity
+## 2. Dual-Directional X25519 Double Ratchet & Bucket Padding (`pactwire-v3`)
 
-An invite code has format `<2-digit>-<word1>-<word2>-<20-char-base32>` (~116 bits CSPRNG entropy):
+1. **Handshake (`X25519` + `Ed25519` + `Scrypt`):** Each peer exchanges a single-use handshake `ephemeral_pub_hex` (consumed & zeroized immediately -> **H3**) AND an initial `ratchet_pub_hex`, both signed under `node.key`. Master HKDF expands 160 bytes into independent directional root keys (`root_init_to_resp`, `root_resp_to_init`), initial chain keys, and the 4-word SAS phrase.
+2. **Asymmetric X25519 DH Ratchet (Post-Compromise Self-Healing — H8):**
+   - On every direction turnaround, the sender generates a fresh `X25519` keypair, computes `dh_out = X25519(new_local_priv, peer_latest_pub)`, mixes it into its directional root key via `KDF_RK(root_key, dh_out)` (`HKDF-SHA256`), and binds both `dh_pub_hex` and `peer_dh_seen_hex` into the AEAD AAD.
+   - A 1-slot grace window (`prev_dh_local`) allows simultaneous crossing frames (full-duplex async MCP/OOB signoffs) without root-key forks and zeroizes the old DH private key the moment the peer acknowledges the new epoch.
+   - Receiver computes tentative DH + symmetric ratchet steps and mutates state **atomically only after** AEAD MAC, bucket padding, and JSON validation all succeed (failed probes never desync the ratchet).
+3. **Symmetric Per-Frame HKDF Chain & Fixed Bucket Padding (`H7`):**
+   - Every frame advances `(frame_key_i, next_chain) = HKDF-SHA256(chain_key, salt=transcript_hash, info="pactwire-v3|ratchet|<dir>|<seq>")` and pads plaintext (`uint32_be(len) || raw || 0x00*pad`) into `[512, 2048, 8192, 32768, 131072]` byte buckets (`528 B` / `2064 B` on the wire).
 
-- `mailbox_id = HKDF-SHA256(invite_code, salt="pactwire-v2-mailbox", info="mailbox-id", len=16).hex()`
-- `K_pair = Scrypt(invite_code, salt="pactwire-v2-pair|" + mailbox_id, log_n=14, r=8, p=1, len=32)`
+## 3. 2-Hop X25519 Onion Routing & Direct P2P Transport (`H10`)
 
-The blind relay ONLY observes `mailbox_id` and NEVER learns the invite code or `K_pair`.
+- **2-Hop Onion Relay (`POST /v1/forward`):** Each relay advertises an ephemeral X25519 `onion_pub_hex` on `/healthz`. Clients with `--entry-relay` seal each relay API call under a fresh single-use X25519 key to the entry relay, which forwards blindly only to explicitly `--allow-forward` exit relays (`403 Forbidden` anti-SSRF guard) while storing `0` mailboxes and `0` frames.
+- **Direct P2P + Fallback:** Initiator can bind a direct listener (`--direct-bind`) with zero third-party relay; Responder (`--direct-url`) probes direct reachability and transparently falls back to `--relay` behind symmetric NAT.
 
-## 3. Authenticated Ephemeral Handshake
+## 4. Hardware-Backed Bilateral Signoff & Offline Receipts (`H5` & `H9`)
 
-Each peer (`role in {"initiator", "responder"}`):
-1. Generates a fresh ephemeral `X25519` keypair `(eph_priv, eph_pub)`.
-2. Signs `pactwire-v2|hs-sig|<role>|<mailbox_id>|<eph_pub_hex>|<manifest_sha256>` with `node.key` (`Ed25519`).
-3. Encrypts `{role, identity_pub_hex, ephemeral_pub_hex, manifest_sha256, signature_hex}` with `ChaCha20-Poly1305(K_pair)`, role-unique nonce (`"PWHS" || uint64_be(role_tag)`), and `AAD = "pactwire-v2|hs|" + mailbox_id + "|" + role`.
-4. Relay enforces **write-once handshake slots** (`409 Conflict` blocks third-party slot hijacking).
-5. After decrypting and verifying the peer's bundle and `Ed25519` signature:
-   - Computes `dh_shared = X25519(my_eph_priv, peer_eph_pub)` (rejects all-zero low-order output).
-   - Computes `transcript_hash = SHA-256("pactwire-v2|tx|..." + both eph pubs + both id pubs + both manifest hashes)`.
-   - Derives directional root chain keys `chain_init_to_resp` (32B), `chain_resp_to_init` (32B), and `sas_bytes` (32B -> 4-word SAS) via `HKDF-SHA256(dh_shared || K_pair, salt=transcript_hash)`.
-   - Consumes and deterministically zeroizes `my_eph_priv` (`Option::take()` + `ZeroizeOnDrop`).
-
-## 4. Per-Frame HKDF Chain Ratchet & Power-of-2 Bucket Padding (`pactwire-v2`)
-
-Every transport frame advances a one-way symmetric `HKDF-SHA256` ratchet and pads plaintext into fixed buckets before encryption:
-
-- **Direction:** `1` (`initiator -> responder`), `2` (`responder -> initiator`).
-- **Per-Frame Ratchet Step:** `(frame_key_i, next_chain_key) = HKDF-SHA256(chain_key, salt=transcript_hash, info="pactwire-v2|ratchet|<dir>|<seq>", len=64)`.
-  - Past `frame_key_i` is wiped immediately after use (`Zeroizing<[u8; 32]>`).
-  - Compromising a future `chain_key` cannot decrypt any previously captured frame (**H7 / `ATK-13`**).
-  - Receiver advances `recv_chain_key` and `expected_recv_seq` **only after** AEAD verification, padding validation, and JSON parsing all succeed (preventing forged-packet ratchet desynchronization).
-- **Fixed Power-of-2 Bucket Padding:**
-  - Format: `uint32_be(raw_len) || raw_json_bytes || 0x00 * pad_len` padded to the smallest bucket in `[512, 2048, 8192, 32768, 131072]` bytes.
-  - On the wire, a 22-byte message and a 400-byte message produce an **identical `528 B`** ciphertext (`512 B` bucket + `16 B` Poly1305 tag), eliminating payload-length leakage to the blind relay (**H7 / `PAD-01`**).
-- **Nonce & AAD:** `nonce = uint32_be(direction) || uint64_be(seq)` (`seq >= 1` strictly monotonic); `AAD = "pactwire-v2|<session_id>|<direction>|<seq>|<frame_type>"`.
-
-## 5. Out-of-Band Bilateral Human-Signed Receipt
-
-- `terms_sha256 = SHA-256(canonical_json(terms))`
-- `pact_sha256 = SHA-256("pactwire-v2|pact|<pact_id>|<session_id>|<transcript_hash>|<terms_sha256>")`
-- Agent writes pending proposals into `<state_dir>/signoff_queue.sqlite3` (SQLite WAL) without ever touching `operator.key`.
-- Human signs `"pactwire-v2|signoff|<pact_sha256>|<signer_role>"` out-of-band via `pactwire sign --state-dir <dir> --pact-id <id> --operator-key <path>`.
-- Running MCP or CLI sessions (`pact_await_signoff`) pick up the signoff automatically, exchange encrypted `SIGNOFF` frames E2E, enforce **4-way key separation** (`initiator_op != responder_op`, neither equals either `node.key`), and seal an offline-verifiable `receipt.json` (`pactwire verify --file receipt.json`).
+- Supports `ed25519` (passphrase-encrypted `Scrypt(2^15)` `operator.key.enc` or macOS Keychain `--keychain`) AND **`webauthn-es256`** (W3C WebAuthn P-256 Touch ID / Passkey / YubiKey via `pactwire sign --webauthn`).
+- `pactwire verify --file receipt.json` verifies **100% offline**: 4-way key separation, canonical `terms_sha256` & `pact_sha256`, `Ed25519` or full W3C WebAuthn (`rpIdHash`, `UP`/`UV` flags, `clientDataJSON.challenge`, `ECDSA-P256-SHA256`), and `receipt_sha256`.
