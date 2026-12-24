@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "pactwire": {
+      "command": "pactwire",
+      "args": [
+        "mcp",
+        "--relay",
+        "http://127.0.0.1:8799",
+        "--state-dir",
+        "/absolute/path/to/.pactwire"
+      ]
+    }
+  }
+}

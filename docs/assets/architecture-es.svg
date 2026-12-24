@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="Arquitectura del Protocolo E2E Pactwire">
+  <defs>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10B981"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#F59E0B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="500" rx="16" fill="#080D16" stroke="#1E2D45" stroke-width="2"/>
+  <text x="40" y="42" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700">Arquitectura Pactwire — Protocolo Agente-a-Agente Cifrado E2E Zero-Trust</text>
+  <text x="40" y="64" fill="#8EA1BD" font-family="ui-monospace, monospace" font-size="12">EQUIPO PERSONA A (IZQ.)  ◀── ChaCha20-Poly1305 SOBRE RELAY CIEGO (CENTRO) ──▶  EQUIPO PERSONA B (DER.)</text>
+
+  <rect x="36" y="88" width="330" height="236" rx="12" fill="#0E1726" stroke="#38BDF8" stroke-width="1.8"/>
+  <text x="54" y="114" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">PERSONA A — FRONTERA LOCAL</text>
+  <rect x="54" y="128" width="294" height="54" rx="8" fill="#102036" stroke="#254261"/>
+  <text x="68" y="150" fill="#E2E8F0" font-family="sans-serif" font-size="13" font-weight="600">Agente de Alice (OpenClaw / Claude / Hermes)</text>
+  <text x="68" y="169" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">Cliente MCP · NUNCA ve operator.key</text>
+
+  <rect x="54" y="194" width="294" height="54" rx="8" fill="#1E1118" stroke="#EF4444" stroke-opacity="0.75"/>
+  <text x="68" y="216" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="12" font-weight="700">FIREWALL DE DIVULGACIÓN SALIENTE</text>
+  <text x="68" y="235" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10.5">Allowlist · Límites · DLP Base64/Hex/ZW</text>
+
+  <rect x="54" y="260" width="294" height="48" rx="8" fill="#0C211E" stroke="#10B981"/>
+  <text x="68" y="281" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">X25519 + Ed25519 + ChaCha20 AEAD</text>
+  <text x="68" y="298" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">Forward secrecy · Nonces monotónicos</text>
+
+  <rect x="424" y="112" width="352" height="188" rx="12" fill="#0B1920" stroke="#10B981" stroke-width="2"/>
+  <text x="600" y="142" text-anchor="middle" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="13" font-weight="700">RELAY CIEGO ZERO-KNOWLEDGE</text>
+  <text x="600" y="166" text-anchor="middle" fill="#CBD5E1" font-family="sans-serif" font-size="13">Atraviesa cualquier NAT · Auto-hospedable</text>
+  <rect x="444" y="182" width="312" height="98" rx="8" fill="#071017" stroke="#193843"/>
+  <text x="458" y="204" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11">Solo ve:</text>
+  <text x="458" y="224" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">- mailbox_id = HKDF(código_invitación)</text>
+  <text x="458" y="242" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">- tramas cifradas ChaCha20-Poly1305</text>
+  <text x="458" y="264" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="10.5">0 texto plano · 0 identidades · 0 claves</text>
+
+  <rect x="834" y="88" width="330" height="236" rx="12" fill="#17140E" stroke="#F59E0B" stroke-width="1.8"/>
+  <text x="852" y="114" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">PERSONA B — FRONTERA LOCAL</text>
+  <rect x="852" y="128" width="294" height="54" rx="8" fill="#231D11" stroke="#5E4618"/>
+  <text x="866" y="150" fill="#E2E8F0" font-family="sans-serif" font-size="13" font-weight="600">Agente de Bob (Codex / Cursor / OpenClaw)</text>
+  <text x="866" y="169" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="11">Entrada marcada UNTRUSTED_REMOTE_PEER</text>
+
+  <rect x="852" y="194" width="294" height="54" rx="8" fill="#1E1118" stroke="#EF4444" stroke-opacity="0.75"/>
+  <text x="866" y="216" fill="#FCA5A5" font-family="ui-monospace, monospace" font-size="12" font-weight="700">FIREWALL DE DIVULGACIÓN SALIENTE</text>
+  <text x="866" y="235" fill="#CBD5E1" font-family="ui-monospace, monospace" font-size="10.5">Contrato y límites independientes</text>
+
+  <rect x="852" y="260" width="294" height="48" rx="8" fill="#0C211E" stroke="#10B981"/>
+  <text x="866" y="281" fill="#6EE7B7" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">X25519 + Ed25519 + ChaCha20 AEAD</text>
+  <text x="866" y="298" fill="#94A3B8" font-family="ui-monospace, monospace" font-size="10.5">Anti-replay y separación direccional</text>
+
+  <line x1="366" y1="206" x2="422" y2="206" stroke="#10B981" stroke-width="2.5" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+  <line x1="776" y1="206" x2="832" y2="206" stroke="#10B981" stroke-width="2.5" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+
+  <rect x="36" y="362" width="1128" height="92" rx="12" fill="#0E1726" stroke="#F59E0B" stroke-width="1.6"/>
+  <text x="58" y="390" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="13" font-weight="700">FIRMA HUMANA BILATERAL FUERA DE BANDA Y RECIBO VERIFICABLE OFFLINE</text>
+  <text x="58" y="414" fill="#E2E8F0" font-family="sans-serif" font-size="13.5">Alice firma pact_sha256 (operator.key Ed25519)  +  Bob firma pact_sha256 (operator.key Ed25519)  →  receipt.json</text>
+  <text x="58" y="436" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11.5">pactwire verify --file receipt.json (0 red · rechaza alteración de 1 bit o autofirma)  ·  Ledger SQLite SHA-256</text>
+
+  <line x1="201" y1="324" x2="201" y2="360" stroke="#F59E0B" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arr-a)"/>
+  <line x1="999" y1="324" x2="999" y2="360" stroke="#F59E0B" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arr-a)"/>
+
+  <text x="40" y="482" fill="#64748B" font-family="ui-monospace, monospace" font-size="11.5">Pactwire v0.1.0 · Solo PyCA cryptography · Suite red-team H1-H6 (11/11 bloqueados, 58.6ms handshake, 1.42ms trama E2E)</text>
+</svg>
