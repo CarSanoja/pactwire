@@ -311,7 +311,7 @@ fn unescape_unicode_and_hex(input: &str) -> String {
 fn try_decode_b64(chunk: &str) -> Option<String> {
     let clean = chunk.trim();
     let mut padded = clean.to_string();
-    while padded.len() % 4 != 0 {
+    while !padded.len().is_multiple_of(4) {
         padded.push('=');
     }
     let decoded = B64_STD
@@ -336,7 +336,7 @@ fn try_decode_hex(chunk: &str) -> Option<String> {
         .strip_prefix("0x")
         .or_else(|| chunk.strip_prefix("0X"))
         .unwrap_or(chunk);
-    if clean.len() % 2 != 0 || clean.len() < 8 {
+    if !clean.len().is_multiple_of(2) || clean.len() < 8 {
         return None;
     }
     let decoded = hex::decode(clean).ok()?;

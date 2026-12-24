@@ -107,11 +107,8 @@ pub struct PactSession {
 }
 
 struct PendingHandshakeState {
-    invite_code: String,
     manifest_sha256: String,
-    /// Recreate or keep ephemeral state via boxed owned struct:
-    /// HandshakePeer borrows `IdentityKeypair`, so we keep raw ephemeral via a tiny helper.
-    peer_bundle_posted: bool,
+    pairing_key: zeroize::Zeroizing<[u8; 32]>,
     eph_secret_bytes: zeroize::Zeroizing<[u8; 32]>,
     role: PeerRole,
     mailbox_id: String,
@@ -221,6 +218,7 @@ impl PactSession {
             *eph_bytes,
         )?;
         let mailbox_id = hs.mailbox_id.clone();
+        let pairing_key = hs.pairing_key_bytes();
         let bundle = hs.create_bundle()?;
         self.relay.post_handshake(&mailbox_id, &bundle).await?;
 
@@ -228,9 +226,8 @@ impl PactSession {
         self.pending_invite = Some(invite_code.clone());
         self.pending_mailbox = Some(mailbox_id.clone());
         self.pending_handshake = Some(PendingHandshakeState {
-            invite_code: invite_code.clone(),
             manifest_sha256,
-            peer_bundle_posted: true,
+            pairing_key,
             eph_secret_bytes: eph_bytes,
             role: PeerRole::Initiator,
             mailbox_id: mailbox_id.clone(),
@@ -269,9 +266,10 @@ impl PactSession {
             .pending_handshake
             .take()
             .ok_or(SessionError::NotPaired)?;
-        let mut hs = HandshakePeer::new_with_ephemeral(
+        let mut hs = HandshakePeer::from_derived_parts(
             pending.role,
-            &pending.invite_code,
+            pending.mailbox_id,
+            pending.pairing_key,
             &self.node_key,
             &pending.manifest_sha256,
             *pending.eph_secret_bytes,
@@ -280,7 +278,6 @@ impl PactSession {
         let sid = ch.session_id.clone();
         let sas = ch.sas_phrase.clone();
         let peer_fp = ch.peer_identity_pub_hex[..16].to_string();
-        let _ = pending.peer_bundle_posted;
         self.channel = Some(ch);
         self.pending_invite = None;
 

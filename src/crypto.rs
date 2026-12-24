@@ -687,6 +687,29 @@ impl<'a> HandshakePeer<'a> {
         }
         let mailbox_id = derive_mailbox_id(invite_code)?;
         let pairing_key = derive_pairing_key(invite_code, &mailbox_id)?;
+        Self::from_derived_parts(
+            role,
+            mailbox_id,
+            pairing_key,
+            identity,
+            manifest_sha256,
+            ephemeral_secret_bytes,
+        )
+    }
+
+    pub(crate) fn from_derived_parts(
+        role: PeerRole,
+        mailbox_id: String,
+        pairing_key: Zeroizing<[u8; 32]>,
+        identity: &'a IdentityKeypair,
+        manifest_sha256: &str,
+        ephemeral_secret_bytes: [u8; 32],
+    ) -> Result<Self, CryptoError> {
+        if manifest_sha256.len() != 64 || !manifest_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(CryptoError::InvalidKeyMaterial(
+                "manifest_sha256 must be 64 hex chars".into(),
+            ));
+        }
         let eph_sec = X25519StaticSecret::from(ephemeral_secret_bytes);
         let eph_pub = X25519PublicKey::from(&eph_sec).to_bytes();
         Ok(Self {
@@ -698,6 +721,10 @@ impl<'a> HandshakePeer<'a> {
             ephemeral_secret: Some(eph_sec),
             ephemeral_pub: eph_pub,
         })
+    }
+
+    pub(crate) fn pairing_key_bytes(&self) -> Zeroizing<[u8; 32]> {
+        self.pairing_key.clone()
     }
 
     pub fn ephemeral_key_present(&self) -> bool {

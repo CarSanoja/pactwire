@@ -2,7 +2,7 @@
 name = "pactwire"
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.88"
 license = "Apache-2.0"
 authors = ["Carlos Eduardo Sanoja"]
 description = "Signal + Magic Wormhole for personal AI agents: zeroize E2E P2P pairing, HKDF ratcheting, bucket padding, multi-turn disclosure firewall, and bilateral Ed25519 signoff over MCP."
@@ -54,3 +54,21 @@ codegen-units = 1
 strip = true
 panic = "abort"
 opt-level = "z"
+
+[profile.release.package.scrypt]
+opt-level = 3
+
+[profile.release.package.salsa20]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.pbkdf2]
+opt-level = 3
+
+[profile.release.package.chacha20]
+opt-level = 3
+
+[profile.release.package.curve25519-dalek]
+opt-level = 3

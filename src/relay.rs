@@ -311,7 +311,7 @@ impl BlindRelayStore {
                 .frames
                 .iter()
                 .filter(|f| {
-                    f.id > after_id && direction.map_or(true, |dir| f.envelope.direction == dir)
+                    f.id > after_id && direction.is_none_or(|dir| f.envelope.direction == dir)
                 })
                 .cloned()
                 .collect();
