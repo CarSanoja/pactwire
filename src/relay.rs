@@ -8,7 +8,7 @@
 //! - Per-IP sliding-window rate limiting (`429 Too Many Requests`) and 256 KiB body cap.
 //! - `RelayClient` enforces `http://` / `https://` scheme validation and disables redirects.
 
-use crate::crypto::{HandshakeBundle, PeerRole, WireEnvelope};
+use crate::crypto::{HandshakeBundle, PeerRole, WireEnvelope, PROTOCOL_VERSION};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderValue, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -17,8 +17,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use hkdf::Hkdf;
+use rand::rngs::OsRng;
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::Sha256;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -27,6 +33,8 @@ use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, Notify};
 use url::Url;
+use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
+use zeroize::Zeroizing;
 
 pub const DEFAULT_MAX_MAILBOXES: usize = 512;
 pub const DEFAULT_MAX_FRAMES_PER_MAILBOX: usize = 128;
@@ -42,6 +50,9 @@ pub struct RelayConfig {
     pub max_frames_per_mailbox: usize,
     pub ttl: Duration,
     pub rate_limit_per_min: usize,
+    /// Explicit allowlist of downstream exit relay base URLs (`http(s)://host:port`) permitted for
+    /// 2-hop X25519 onion forwarding (`POST /v1/forward`). Empty list disables forwarding (SSRF-safe).
+    pub allow_forward_urls: Vec<String>,
 }
 
 impl Default for RelayConfig {
@@ -51,6 +62,7 @@ impl Default for RelayConfig {
             max_frames_per_mailbox: DEFAULT_MAX_FRAMES_PER_MAILBOX,
             ttl: Duration::from_secs(DEFAULT_TTL_SECS),
             rate_limit_per_min: DEFAULT_RATE_LIMIT_PER_MIN,
+            allow_forward_urls: Vec::new(),
         }
     }
 }
@@ -118,9 +130,13 @@ struct RelayInner {
     rate_windows: HashMap<IpAddr, VecDeque<Instant>>,
 }
 
-/// In-memory zero-knowledge blind mailbox store with bounded memory and async notifications.
+/// In-memory zero-knowledge blind mailbox store with bounded memory, async notifications,
+/// and ephemeral X25519 onion-hop forwarding keypair.
 pub struct BlindRelayStore {
     config: RelayConfig,
+    onion_secret: X25519StaticSecret,
+    onion_pub_hex: String,
+    forward_http: reqwest::Client,
     inner: Mutex<RelayInner>,
 }
 
@@ -155,13 +171,36 @@ pub enum FramePutResult {
 
 impl BlindRelayStore {
     pub fn new(config: RelayConfig) -> Self {
+        let onion_secret = X25519StaticSecret::random_from_rng(OsRng);
+        let onion_pub_hex = hex::encode(X25519PublicKey::from(&onion_secret).to_bytes());
+        let forward_http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(38))
+            .user_agent(format!("pactwire-relay/{}", crate::VERSION))
+            .build()
+            .expect("reqwest client");
         Self {
             config,
+            onion_secret,
+            onion_pub_hex,
+            forward_http,
             inner: Mutex::new(RelayInner {
                 mailboxes: HashMap::new(),
                 rate_windows: HashMap::new(),
             }),
         }
+    }
+
+    pub fn onion_pub_hex(&self) -> &str {
+        &self.onion_pub_hex
+    }
+
+    fn is_forward_target_allowed(&self, target_base_url: &str) -> bool {
+        let norm = target_base_url.trim().trim_end_matches('/');
+        self.config
+            .allow_forward_urls
+            .iter()
+            .any(|allowed| allowed.trim().trim_end_matches('/') == norm)
     }
 
     fn evict_expired(inner: &mut RelayInner, ttl: Duration, now: Instant) {
@@ -436,6 +475,53 @@ async fn security_headers_middleware(req: Request<axum::body::Body>, next: Next)
     res
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnionForwardEnvelope {
+    pub client_eph_pub_hex: String,
+    pub nonce_hex: String,
+    pub ciphertext_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OnionForwardResponse {
+    pub nonce_hex: String,
+    pub ciphertext_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OnionInnerRequest {
+    target_base_url: String,
+    method: String,
+    path_and_query: String,
+    body: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OnionInnerResponse {
+    status: u16,
+    body: Value,
+}
+
+type OnionKey = Zeroizing<[u8; 32]>;
+type OnionKeyPair = (OnionKey, OnionKey);
+
+fn derive_onion_keys(
+    dh_shared: &[u8; 32],
+    entry_pub_hex: &str,
+    client_eph_pub_hex: &str,
+) -> Result<OnionKeyPair, RelayError> {
+    let salt = format!("{PROTOCOL_VERSION}|onion|{entry_pub_hex}|{client_eph_pub_hex}");
+    let hk = Hkdf::<Sha256>::new(Some(salt.as_bytes()), dh_shared);
+    let mut out = Zeroizing::new([0u8; 64]);
+    hk.expand(b"onion-hop-keys", &mut *out)
+        .map_err(|_| RelayError::InvalidResponse("onion HKDF failed".into()))?;
+    let mut req_k = Zeroizing::new([0u8; 32]);
+    let mut resp_k = Zeroizing::new([0u8; 32]);
+    req_k.copy_from_slice(&out[0..32]);
+    resp_k.copy_from_slice(&out[32..64]);
+    Ok((req_k, resp_k))
+}
+
 async fn healthz_handler(State(store): State<Arc<BlindRelayStore>>) -> impl IntoResponse {
     let stats = store.stats();
     Json(json!({
@@ -444,7 +530,142 @@ async fn healthz_handler(State(store): State<Arc<BlindRelayStore>>) -> impl Into
         "mailboxes": stats.mailboxes,
         "frames": stats.frames,
         "zero_knowledge": true,
+        "onion_pub_hex": store.onion_pub_hex(),
+        "onion_forwarding_enabled": !store.config.allow_forward_urls.is_empty(),
     }))
+}
+
+async fn onion_forward_handler(
+    State(store): State<Arc<BlindRelayStore>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(env): Json<OnionForwardEnvelope>,
+) -> Response {
+    if !store.check_rate_limit(addr.ip()) {
+        return json_error(StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded");
+    }
+    if store.config.allow_forward_urls.is_empty() {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "onion forwarding disabled on this relay",
+        );
+    }
+    let Ok(client_pub_vec) = hex::decode(&env.client_eph_pub_hex) else {
+        return json_error(StatusCode::BAD_REQUEST, "invalid client_eph_pub_hex");
+    };
+    let Ok(client_pub_arr): Result<[u8; 32], _> = client_pub_vec.try_into() else {
+        return json_error(StatusCode::BAD_REQUEST, "client_eph_pub must be 32 bytes");
+    };
+    let Ok(nonce_vec) = hex::decode(&env.nonce_hex) else {
+        return json_error(StatusCode::BAD_REQUEST, "invalid nonce_hex");
+    };
+    let Ok(nonce_arr): Result<[u8; 12], _> = nonce_vec.try_into() else {
+        return json_error(StatusCode::BAD_REQUEST, "nonce must be 12 bytes");
+    };
+    let Ok(ct) = B64.decode(env.ciphertext_b64.as_bytes()) else {
+        return json_error(StatusCode::BAD_REQUEST, "invalid ciphertext_b64");
+    };
+
+    let client_pk = X25519PublicKey::from(client_pub_arr);
+    let dh = Zeroizing::new(store.onion_secret.diffie_hellman(&client_pk).to_bytes());
+    if dh.iter().all(|&b| b == 0) {
+        return json_error(StatusCode::BAD_REQUEST, "weak onion shared secret");
+    }
+    let Ok((req_k, resp_k)) =
+        derive_onion_keys(&dh, store.onion_pub_hex(), &env.client_eph_pub_hex)
+    else {
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "onion key error");
+    };
+
+    let req_aad = format!(
+        "{PROTOCOL_VERSION}|onion-req|{}|{}",
+        store.onion_pub_hex(),
+        env.client_eph_pub_hex
+    );
+    let Ok(pt) = ChaCha20Poly1305::new(Key::from_slice(&*req_k)).decrypt(
+        Nonce::from_slice(&nonce_arr),
+        Payload {
+            msg: &ct,
+            aad: req_aad.as_bytes(),
+        },
+    ) else {
+        return json_error(StatusCode::BAD_REQUEST, "onion AEAD authentication failed");
+    };
+    let Ok(inner): Result<OnionInnerRequest, _> = serde_json::from_slice(&pt) else {
+        return json_error(StatusCode::BAD_REQUEST, "malformed inner onion request");
+    };
+
+    // Strict SSRF allowlist & path validation!
+    let target_norm = inner.target_base_url.trim().trim_end_matches('/');
+    if !store.is_forward_target_allowed(target_norm) {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "target_base_url is not in relay allow_forward_urls (SSRF blocked)",
+        );
+    }
+    if !inner.path_and_query.starts_with("/v1/mailboxes/")
+        || inner.path_and_query.contains("..")
+        || inner.path_and_query.contains('@')
+        || inner.path_and_query.contains("://")
+    {
+        return json_error(StatusCode::FORBIDDEN, "disallowed onion forward path");
+    }
+
+    let full_url = format!("{target_norm}{}", inner.path_and_query);
+    let upstream_res = match inner.method.as_str() {
+        "GET" => store.forward_http.get(&full_url).send().await,
+        "POST" => {
+            let mut rb = store.forward_http.post(&full_url);
+            if let Some(body) = inner.body {
+                rb = rb.json(&body);
+            }
+            rb.send().await
+        }
+        _ => return json_error(StatusCode::BAD_REQUEST, "unsupported method"),
+    };
+
+    let upstream = match upstream_res {
+        Ok(r) => r,
+        Err(e) => {
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                &format!("upstream relay error: {e}"),
+            );
+        }
+    };
+    let status_u16 = upstream.status().as_u16();
+    let body_text = upstream.text().await.unwrap_or_default();
+    let body_json: Value = serde_json::from_str(&body_text).unwrap_or(Value::String(body_text));
+
+    let resp_inner = OnionInnerResponse {
+        status: status_u16,
+        body: body_json,
+    };
+    let resp_pt = serde_json::to_vec(&resp_inner).unwrap_or_default();
+    let mut resp_nonce = [0u8; 12];
+    OsRng.fill_bytes(&mut resp_nonce);
+    let resp_aad = format!(
+        "{PROTOCOL_VERSION}|onion-resp|{}|{}",
+        store.onion_pub_hex(),
+        env.client_eph_pub_hex
+    );
+    let Ok(resp_ct) = ChaCha20Poly1305::new(Key::from_slice(&*resp_k)).encrypt(
+        Nonce::from_slice(&resp_nonce),
+        Payload {
+            msg: &resp_pt,
+            aad: resp_aad.as_bytes(),
+        },
+    ) else {
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "onion encrypt error");
+    };
+
+    (
+        StatusCode::OK,
+        Json(OnionForwardResponse {
+            nonce_hex: hex::encode(resp_nonce),
+            ciphertext_b64: B64.encode(resp_ct),
+        }),
+    )
+        .into_response()
 }
 
 async fn post_handshake_handler(
@@ -654,6 +875,7 @@ async fn get_frames_handler(
 pub fn build_relay_router(store: Arc<BlindRelayStore>) -> Router {
     Router::new()
         .route("/healthz", get(healthz_handler))
+        .route("/v1/forward", post(onion_forward_handler))
         .route(
             "/v1/mailboxes/{mailbox_id}/handshake",
             post(post_handshake_handler),
@@ -732,29 +954,35 @@ impl Drop for RelayServerHandle {
     }
 }
 
-/// Hardened async HTTP client (`rustls-tls`, no redirects, fail-closed `http`/`https` validation).
+/// Hardened async HTTP client (`rustls-tls`, no redirects, fail-closed `http`/`https` validation)
+/// with optional 2-hop X25519 onion routing (`with_entry_hop`) and direct-P2P fallback.
 #[derive(Clone)]
 pub struct RelayClient {
     base_url: String,
+    entry_hop_url: Option<String>,
+    entry_onion_pub_hex: Arc<Mutex<Option<String>>>,
     http: reqwest::Client,
+}
+
+fn validate_http_url(raw: &str) -> Result<String, RelayError> {
+    let parsed = Url::parse(raw.trim()).map_err(|e| RelayError::InvalidUrl(e.to_string()))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => {
+            return Err(RelayError::InvalidUrl(format!(
+                "unsupported URL scheme '{other}'; only http/https allowed"
+            )));
+        }
+    }
+    if parsed.host_str().is_none() {
+        return Err(RelayError::InvalidUrl("relay URL missing host".into()));
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_string())
 }
 
 impl RelayClient {
     pub fn new(base_url: &str) -> Result<Self, RelayError> {
-        let parsed =
-            Url::parse(base_url.trim()).map_err(|e| RelayError::InvalidUrl(e.to_string()))?;
-        match parsed.scheme() {
-            "http" | "https" => {}
-            other => {
-                return Err(RelayError::InvalidUrl(format!(
-                    "unsupported URL scheme '{other}'; only http/https allowed"
-                )));
-            }
-        }
-        if parsed.host_str().is_none() {
-            return Err(RelayError::InvalidUrl("relay URL missing host".into()));
-        }
-        let normalized = parsed.as_str().trim_end_matches('/').to_string();
+        let normalized = validate_http_url(base_url)?;
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(40))
@@ -762,12 +990,185 @@ impl RelayClient {
             .build()?;
         Ok(Self {
             base_url: normalized,
+            entry_hop_url: None,
+            entry_onion_pub_hex: Arc::new(Mutex::new(None)),
             http,
         })
     }
 
+    /// Create a 2-hop onion-routed client: every request is sealed with a fresh ephemeral X25519
+    /// key to `entry_hop_url` and forwarded blindly to `exit_base_url`.
+    pub fn with_entry_hop(exit_base_url: &str, entry_hop_url: &str) -> Result<Self, RelayError> {
+        let mut client = Self::new(exit_base_url)?;
+        client.entry_hop_url = Some(validate_http_url(entry_hop_url)?);
+        Ok(client)
+    }
+
+    /// Attempt direct peer-to-peer connection (`direct_url`) first; automatically fall back to
+    /// `fallback_relay_url` if the direct peer is unreachable behind a strict symmetric NAT.
+    pub async fn connect_direct_or_fallback(
+        direct_url: &str,
+        fallback_relay_url: &str,
+    ) -> Result<(Self, bool), RelayError> {
+        if let Ok(direct) = Self::new(direct_url) {
+            let probe = tokio::time::timeout(Duration::from_millis(800), direct.healthz()).await;
+            if matches!(probe, Ok(Ok(_))) {
+                return Ok((direct, true));
+            }
+        }
+        Ok((Self::new(fallback_relay_url)?, false))
+    }
+
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    pub fn entry_hop_url(&self) -> Option<&str> {
+        self.entry_hop_url.as_deref()
+    }
+
+    async fn resolve_entry_onion_pub(&self, entry_url: &str) -> Result<String, RelayError> {
+        if let Some(cached) = self
+            .entry_onion_pub_hex
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Ok(cached);
+        }
+        let resp = self.http.get(format!("{entry_url}/healthz")).send().await?;
+        if !resp.status().is_success() {
+            return Err(RelayError::HttpStatus {
+                status: resp.status().as_u16(),
+                body: resp.text().await.unwrap_or_default(),
+            });
+        }
+        let val: Value = resp.json().await?;
+        let pub_hex = val
+            .get("onion_pub_hex")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RelayError::InvalidResponse("entry relay missing onion_pub_hex".into()))?
+            .to_string();
+        *self
+            .entry_onion_pub_hex
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(pub_hex.clone());
+        Ok(pub_hex)
+    }
+
+    /// Send an HTTP request either directly or sealed inside a fresh single-use X25519 onion hop.
+    async fn send_json_request(
+        &self,
+        method: &str,
+        path_and_query: &str,
+        body: Option<Value>,
+    ) -> Result<Value, RelayError> {
+        if let Some(entry_url) = self.entry_hop_url.as_deref() {
+            let entry_pub_hex = self.resolve_entry_onion_pub(entry_url).await?;
+            let entry_pub_arr: [u8; 32] = hex::decode(&entry_pub_hex)
+                .map_err(|_| RelayError::InvalidResponse("invalid entry onion_pub_hex".into()))?
+                .try_into()
+                .map_err(|_| RelayError::InvalidResponse("entry onion_pub != 32B".into()))?;
+            let client_sec = X25519StaticSecret::random_from_rng(OsRng);
+            let client_pub_hex = hex::encode(X25519PublicKey::from(&client_sec).to_bytes());
+            let dh = Zeroizing::new(
+                client_sec
+                    .diffie_hellman(&X25519PublicKey::from(entry_pub_arr))
+                    .to_bytes(),
+            );
+            drop(client_sec);
+            let (req_k, resp_k) = derive_onion_keys(&dh, &entry_pub_hex, &client_pub_hex)?;
+
+            let inner = OnionInnerRequest {
+                target_base_url: self.base_url.clone(),
+                method: method.to_string(),
+                path_and_query: path_and_query.to_string(),
+                body,
+            };
+            let pt = serde_json::to_vec(&inner)
+                .map_err(|e| RelayError::InvalidResponse(e.to_string()))?;
+            let mut req_nonce = [0u8; 12];
+            OsRng.fill_bytes(&mut req_nonce);
+            let req_aad = format!("{PROTOCOL_VERSION}|onion-req|{entry_pub_hex}|{client_pub_hex}");
+            let ct = ChaCha20Poly1305::new(Key::from_slice(&*req_k))
+                .encrypt(
+                    Nonce::from_slice(&req_nonce),
+                    Payload {
+                        msg: &pt,
+                        aad: req_aad.as_bytes(),
+                    },
+                )
+                .map_err(|_| RelayError::InvalidResponse("onion encrypt failed".into()))?;
+
+            let env = OnionForwardEnvelope {
+                client_eph_pub_hex: client_pub_hex.clone(),
+                nonce_hex: hex::encode(req_nonce),
+                ciphertext_b64: B64.encode(ct),
+            };
+            let resp = self
+                .http
+                .post(format!("{entry_url}/v1/forward"))
+                .json(&env)
+                .send()
+                .await?;
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(RelayError::HttpStatus {
+                    status: status.as_u16(),
+                    body: resp.text().await.unwrap_or_default(),
+                });
+            }
+            let wrapped: OnionForwardResponse = resp.json().await?;
+            let resp_nonce: [u8; 12] = hex::decode(&wrapped.nonce_hex)
+                .map_err(|_| RelayError::InvalidResponse("invalid onion resp nonce".into()))?
+                .try_into()
+                .map_err(|_| RelayError::InvalidResponse("onion resp nonce != 12B".into()))?;
+            let resp_ct = B64
+                .decode(wrapped.ciphertext_b64.as_bytes())
+                .map_err(|_| RelayError::InvalidResponse("invalid onion resp b64".into()))?;
+            let resp_aad =
+                format!("{PROTOCOL_VERSION}|onion-resp|{entry_pub_hex}|{client_pub_hex}");
+            let resp_pt = ChaCha20Poly1305::new(Key::from_slice(&*resp_k))
+                .decrypt(
+                    Nonce::from_slice(&resp_nonce),
+                    Payload {
+                        msg: &resp_ct,
+                        aad: resp_aad.as_bytes(),
+                    },
+                )
+                .map_err(|_| RelayError::InvalidResponse("onion response AEAD failed".into()))?;
+            let inner_resp: OnionInnerResponse = serde_json::from_slice(&resp_pt)
+                .map_err(|e| RelayError::InvalidResponse(e.to_string()))?;
+            if !(200..300).contains(&inner_resp.status) {
+                return Err(RelayError::HttpStatus {
+                    status: inner_resp.status,
+                    body: inner_resp.body.to_string(),
+                });
+            }
+            return Ok(inner_resp.body);
+        }
+
+        let url = format!("{}{}", self.base_url, path_and_query);
+        let resp = match method {
+            "GET" => self.http.get(&url).send().await?,
+            "POST" => {
+                let mut rb = self.http.post(&url);
+                if let Some(b) = body {
+                    rb = rb.json(&b);
+                }
+                rb.send().await?
+            }
+            other => return Err(RelayError::InvalidUrl(format!("bad method {other}"))),
+        };
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(RelayError::HttpStatus {
+                status: status.as_u16(),
+                body: text,
+            });
+        }
+        Ok(resp.json::<Value>().await?)
     }
 
     pub async fn healthz(&self) -> Result<Value, RelayError> {
@@ -789,16 +1190,15 @@ impl RelayClient {
         mailbox_id: &str,
         bundle: &HandshakeBundle,
     ) -> Result<(), RelayError> {
-        let url = format!("{}/v1/mailboxes/{mailbox_id}/handshake", self.base_url);
-        let resp = self.http.post(url).json(bundle).send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(RelayError::HttpStatus {
-                status: status.as_u16(),
-                body,
-            });
-        }
+        let body =
+            serde_json::to_value(bundle).map_err(|e| RelayError::InvalidResponse(e.to_string()))?;
+        let _ = self
+            .send_json_request(
+                "POST",
+                &format!("/v1/mailboxes/{mailbox_id}/handshake"),
+                Some(body),
+            )
+            .await?;
         Ok(())
     }
 
@@ -809,21 +1209,13 @@ impl RelayClient {
         wait_secs: f64,
     ) -> Result<Option<HandshakeBundle>, RelayError> {
         let wait = wait_secs.clamp(0.0, MAX_LONG_POLL_SECS);
-        let url = format!(
-            "{}/v1/mailboxes/{mailbox_id}/handshake/{}?wait={wait:.2}",
-            self.base_url,
+        let path = format!(
+            "/v1/mailboxes/{mailbox_id}/handshake/{}?wait={wait:.2}",
             role.as_str()
         );
-        let resp = self.http.get(url).send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(RelayError::HttpStatus {
-                status: status.as_u16(),
-                body,
-            });
-        }
-        let parsed: HandshakePollResponse = resp.json().await?;
+        let val = self.send_json_request("GET", &path, None).await?;
+        let parsed: HandshakePollResponse =
+            serde_json::from_value(val).map_err(|e| RelayError::InvalidResponse(e.to_string()))?;
         Ok(if parsed.ready { parsed.bundle } else { None })
     }
 
@@ -832,18 +1224,16 @@ impl RelayClient {
         mailbox_id: &str,
         envelope: &WireEnvelope,
     ) -> Result<u64, RelayError> {
-        let url = format!("{}/v1/mailboxes/{mailbox_id}/frames", self.base_url);
-        let resp = self.http.post(url).json(envelope).send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(RelayError::HttpStatus {
-                status: status.as_u16(),
-                body,
-            });
-        }
-        let body: Value = resp.json().await?;
-        body.get("id")
+        let body = serde_json::to_value(envelope)
+            .map_err(|e| RelayError::InvalidResponse(e.to_string()))?;
+        let val = self
+            .send_json_request(
+                "POST",
+                &format!("/v1/mailboxes/{mailbox_id}/frames"),
+                Some(body),
+            )
+            .await?;
+        val.get("id")
             .and_then(Value::as_u64)
             .ok_or_else(|| RelayError::InvalidResponse("missing frame id".into()))
     }
@@ -856,23 +1246,13 @@ impl RelayClient {
         wait_secs: f64,
     ) -> Result<Vec<StoredFrame>, RelayError> {
         let wait = wait_secs.clamp(0.0, MAX_LONG_POLL_SECS);
-        let mut url = format!(
-            "{}/v1/mailboxes/{mailbox_id}/frames?after={after_id}&wait={wait:.2}",
-            self.base_url
-        );
+        let mut path = format!("/v1/mailboxes/{mailbox_id}/frames?after={after_id}&wait={wait:.2}");
         if let Some(dir) = direction {
-            url.push_str(&format!("&direction={dir}"));
+            path.push_str(&format!("&direction={dir}"));
         }
-        let resp = self.http.get(url).send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(RelayError::HttpStatus {
-                status: status.as_u16(),
-                body,
-            });
-        }
-        let parsed: FramesPollResponse = resp.json().await?;
+        let val = self.send_json_request("GET", &path, None).await?;
+        let parsed: FramesPollResponse =
+            serde_json::from_value(val).map_err(|e| RelayError::InvalidResponse(e.to_string()))?;
         Ok(parsed.frames)
     }
 }
@@ -1068,5 +1448,110 @@ mod tests {
         );
 
         relay.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn two_hop_onion_relay_separates_metadata_blocks_ssrf_and_supports_direct_fallback() {
+        let exit_relay = RelayServerHandle::spawn("127.0.0.1", 0, RelayConfig::default())
+            .await
+            .expect("exit");
+        let entry_relay = RelayServerHandle::spawn(
+            "127.0.0.1",
+            0,
+            RelayConfig {
+                allow_forward_urls: vec![exit_relay.url()],
+                ..RelayConfig::default()
+            },
+        )
+        .await
+        .expect("entry");
+
+        let alice_onion =
+            RelayClient::with_entry_hop(&exit_relay.url(), &entry_relay.url()).expect("onion");
+        let bob_direct = RelayClient::new(&exit_relay.url()).expect("bob");
+
+        let invite = generate_invite_code();
+        let id_a = IdentityKeypair::generate();
+        let id_b = IdentityKeypair::generate();
+        let ma = sha256_hex(b"onion-a");
+        let mb_hash = sha256_hex(b"onion-b");
+
+        let mut hs_a = HandshakePeer::new(PeerRole::Initiator, &invite, &id_a, &ma).unwrap();
+        let mut hs_b = HandshakePeer::new(PeerRole::Responder, &invite, &id_b, &mb_hash).unwrap();
+        let mb = hs_a.mailbox_id.clone();
+
+        // Alice posts via 2-hop X25519 onion hop; Bob joins on exit!
+        alice_onion
+            .post_handshake(&mb, &hs_a.create_bundle().unwrap())
+            .await
+            .expect("onion post hs");
+        bob_direct
+            .post_handshake(&mb, &hs_b.create_bundle().unwrap())
+            .await
+            .expect("bob post hs");
+
+        let a_got_b = alice_onion
+            .get_handshake(&mb, PeerRole::Responder, 2.0)
+            .await
+            .expect("onion get hs")
+            .expect("ready");
+        let b_got_a = bob_direct
+            .get_handshake(&mb, PeerRole::Initiator, 2.0)
+            .await
+            .expect("bob get hs")
+            .expect("ready");
+
+        let mut ch_a = hs_a.complete(&a_got_b).unwrap();
+        let mut ch_b = hs_b.complete(&b_got_a).unwrap();
+        assert_eq!(ch_a.sas_phrase, ch_b.sas_phrase);
+
+        let f1 = ch_a
+            .encrypt_frame("OFFER", &json!({"secret": "TWO_HOP_ONION_OK"}))
+            .unwrap();
+        alice_onion
+            .post_frame(&mb, &f1)
+            .await
+            .expect("onion post frame");
+        let frames = bob_direct
+            .get_frames(&mb, 0, Some(DIR_INIT_TO_RESP), 2.0)
+            .await
+            .expect("get");
+        assert_eq!(
+            ch_b.decrypt_frame(&frames[0].envelope).unwrap()["secret"],
+            "TWO_HOP_ONION_OK"
+        );
+
+        // Entry relay NEVER stores any mailboxes or frames!
+        assert_eq!(entry_relay.store().stats().mailboxes, 0);
+        assert_eq!(entry_relay.store().stats().frames, 0);
+        assert!(entry_relay.store().dump_raw_wire_bytes().is_empty());
+
+        // ATK-17 Anti-SSRF: sealed onion request to unallowlisted AWS IMDS host MUST return 403!
+        let ssrf_client =
+            RelayClient::with_entry_hop("http://169.254.169.254", &entry_relay.url()).unwrap();
+        let ssrf_res = ssrf_client
+            .get_handshake(&mb, PeerRole::Initiator, 0.0)
+            .await;
+        assert!(
+            matches!(ssrf_res, Err(RelayError::HttpStatus { status: 403, .. })),
+            "expected 403 SSRF block, got {ssrf_res:?}"
+        );
+
+        // Direct-or-fallback probe: reachable direct URL picks direct=true; unreachable falls back!
+        let (_c_direct, used_direct) =
+            RelayClient::connect_direct_or_fallback(&exit_relay.url(), &entry_relay.url())
+                .await
+                .expect("direct probe");
+        assert!(used_direct);
+
+        let (c_fb, used_direct_2) =
+            RelayClient::connect_direct_or_fallback("http://127.0.0.1:1", &exit_relay.url())
+                .await
+                .expect("fallback probe");
+        assert!(!used_direct_2);
+        assert_eq!(c_fb.base_url(), exit_relay.url());
+
+        entry_relay.shutdown().await;
+        exit_relay.shutdown().await;
     }
 }

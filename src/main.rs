@@ -64,6 +64,9 @@ enum Commands {
         ttl_secs: u64,
         #[arg(long, default_value_t = 600)]
         rate_limit: usize,
+        /// Allowlisted downstream exit relay URLs for 2-hop X25519 onion forwarding (repeatable)
+        #[arg(long = "allow-forward")]
+        allow_forward: Vec<String>,
     },
     /// Start the plug-and-play stdio MCP server for OpenClaw, Claude Code, Hermes, Codex, Cursor
     Mcp {
@@ -488,12 +491,14 @@ async fn main() -> ExitCode {
             max_frames,
             ttl_secs,
             rate_limit,
+            allow_forward,
         } => {
             let cfg = RelayConfig {
                 max_mailboxes,
                 max_frames_per_mailbox: max_frames,
                 ttl: Duration::from_secs(ttl_secs),
                 rate_limit_per_min: rate_limit,
+                allow_forward_urls: allow_forward,
             };
             match RelayServerHandle::spawn(&host, port, cfg).await {
                 Ok(handle) => {

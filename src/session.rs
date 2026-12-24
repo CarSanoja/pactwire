@@ -121,9 +121,17 @@ impl PactSession {
         relay_url: &str,
         contract: DisclosureContract,
     ) -> Result<Self, SessionError> {
+        let relay = RelayClient::new(relay_url)?;
+        Self::open_with_client(state_dir, relay, contract)
+    }
+
+    pub fn open_with_client(
+        state_dir: &Path,
+        relay: RelayClient,
+        contract: DisclosureContract,
+    ) -> Result<Self, SessionError> {
         fs::create_dir_all(state_dir)?;
         let node_key = IdentityKeypair::load_or_create(&state_dir.join("node.key"))?;
-        let relay = RelayClient::new(relay_url)?;
         let ledger = AuditLedger::open(&state_dir.join("audit.sqlite3"))?;
         let signoff_queue = SignoffQueue::open(&state_dir.join("signoff_queue.sqlite3"))?;
         let firewall = DisclosureFirewall::new(contract);
