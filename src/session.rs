@@ -110,6 +110,7 @@ struct PendingHandshakeState {
     manifest_sha256: String,
     pairing_key: zeroize::Zeroizing<[u8; 32]>,
     eph_secret_bytes: zeroize::Zeroizing<[u8; 32]>,
+    ratchet_secret_bytes: zeroize::Zeroizing<[u8; 32]>,
     role: PeerRole,
     mailbox_id: String,
 }
@@ -208,7 +209,9 @@ impl PactSession {
         let invite_code = generate_invite_code();
         let manifest_sha256 = self.firewall.contract().manifest_sha256();
         let mut eph_bytes = zeroize::Zeroizing::new([0u8; 32]);
+        let mut ratchet_bytes = zeroize::Zeroizing::new([0u8; 32]);
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut *eph_bytes);
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut *ratchet_bytes);
 
         let hs = HandshakePeer::new_with_ephemeral(
             PeerRole::Initiator,
@@ -216,6 +219,7 @@ impl PactSession {
             &self.node_key,
             &manifest_sha256,
             *eph_bytes,
+            *ratchet_bytes,
         )?;
         let mailbox_id = hs.mailbox_id.clone();
         let pairing_key = hs.pairing_key_bytes();
@@ -229,6 +233,7 @@ impl PactSession {
             manifest_sha256,
             pairing_key,
             eph_secret_bytes: eph_bytes,
+            ratchet_secret_bytes: ratchet_bytes,
             role: PeerRole::Initiator,
             mailbox_id: mailbox_id.clone(),
         });
@@ -273,6 +278,7 @@ impl PactSession {
             &self.node_key,
             &pending.manifest_sha256,
             *pending.eph_secret_bytes,
+            *pending.ratchet_secret_bytes,
         )?;
         let ch = hs.complete(&peer_bundle)?;
         let sid = ch.session_id.clone();

@@ -17,12 +17,8 @@ use crate::relay::{RelayClient, RelayConfig, RelayError, RelayServerHandle};
 use crate::session::{PactSession, FRAME_OFFER, FRAME_SIGNOFF};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::{Duration, Instant};
@@ -597,30 +593,10 @@ pub async fn run_redteam_suite() -> Result<RedteamReport, String> {
         .encrypt_frame("MSG", &json!({"secret": "FUTURE_FRAME_2"}))
         .unwrap();
     let leaked_future_chain = ch7a.debug_export_send_chain_key();
-    let salt = hex::decode(&ch7a.transcript_hash).unwrap();
-    let hk = Hkdf::<Sha256>::new(Some(&salt), &leaked_future_chain);
-    let mut fake_k = [0u8; 32];
-    let info = format!(
-        "{PROTOCOL_VERSION}|ratchet|{}|{}",
-        past_env.direction, past_env.seq
-    );
-    hk.expand(info.as_bytes(), &mut fake_k).unwrap();
-    let mut n = [0u8; 12];
-    n[0..4].copy_from_slice(&past_env.direction.to_be_bytes());
-    n[4..12].copy_from_slice(&past_env.seq.to_be_bytes());
-    let aad = format!(
-        "{PROTOCOL_VERSION}|{}|{}|{}|{}",
-        ch7a.session_id, past_env.direction, past_env.seq, past_env.frame_type
-    );
-    let past_ct = B64.decode(&past_env.ciphertext_b64).unwrap();
-    let decrypt_with_future_key = ChaCha20Poly1305::new(Key::from_slice(&fake_k)).decrypt(
-        Nonce::from_slice(&n),
-        Payload {
-            msg: &past_ct,
-            aad: aad.as_bytes(),
-        },
-    );
-    if decrypt_with_future_key.is_err() {
+    if ch7a
+        .try_decrypt_with_chain_key(&leaked_future_chain, &past_env)
+        .is_err()
+    {
         h7_blocked += 1;
         h7_details.push(
             "ATK-13 Future HKDF chain key compromise cannot decrypt past frame #1: PROVEN"
