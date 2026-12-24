@@ -2,7 +2,7 @@
 
 > [Read in English](../../SECURITY.md)
 
-No abras issues públicos para vulnerabilidades criptográficas, de protocolo o bypass del firewall. Usa **Private Vulnerability Reporting** en GitHub (`CarSanoja/pactwire`).
+No abras issues públicos para vulnerabilidades criptográficas, de protocolo o bypass del firewall. Usa **[Private Vulnerability Reporting](https://github.com/CarSanoja/pactwire/security/advisories/new)** en GitHub (`CarSanoja/pactwire`).
 
 - `#![forbid(unsafe_code)]` en todo `src/` y `fuzz/fuzz_targets/` + `Zeroizing<[u8; 32]>` en RAM.
 - Primitivas auditadas RustCrypto/Dalek (`x25519-dalek`, `ed25519-dalek`, `p256`, `chacha20poly1305`, `hkdf`, `scrypt`, `sha2`, `subtle`).

@@ -5,6 +5,15 @@ All notable changes to Pactwire will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-24
+
+### Security & Supply-Chain Hardening
+
+- **Zero RUSTSEC Advisories (`cargo audit` clean across 228 crates):** Upgraded to the 2026 RustCrypto & SQLite stack (`ed25519-dalek 3.0`, `x25519-dalek 3.0` / `curve25519-dalek 5.1.0`, `p256 0.14` / `crypto-bigint 0.7.12`, `chacha20poly1305 0.11`, `scrypt 0.12`, `hkdf 0.13`, `sha2 0.11`, `rusqlite 0.44` / `libsqlite3-sys 0.41.0`) and replaced unmaintained `chrono` + `rand` with zero-dependency stdlib RFC 3339 timestamps and direct OS CSPRNG (`getrandom 0.4`). Resolves `RUSTSEC-2026-0387`, `RUSTSEC-2026-0459`, `RUSTSEC-2026-0543`, and `RUSTSEC-2026-0620`.
+- **Zero CodeQL (Rust) Alerts:** Eliminated all zero-initialized cryptographic nonce/salt literals (`csprng_array` + SHA-256/TLS 1.3-style IV-XORed nonces) and removed sensitive env-var / test-secret interpolation from error and panic messages.
+- **OpenSSF Scorecard Hardening:** Pinned `Dockerfile` base images (`rust:1.95-slim-bookworm` and `debian:bookworm-slim`) by immutable SHA-256 digests, added `.github/dependabot.yml` (weekly `cargo`, `github-actions`, and `docker` updates), and added direct Private Vulnerability Reporting links to `SECURITY.md` and `docs/es/SECURITY.md`.
+- **MSRV Alignment:** Updated `package.rust-version` to `1.89` to match `rusqlite 0.44`.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added (Full SOTA Completion — `pactwire-v3`, `4.2 MB` Single Binary)

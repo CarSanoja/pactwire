@@ -34,10 +34,10 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
 
-      - name: Run unit, integration, MCP, UI, and 550-case protocol fuzzer tests
+      - name: Run unit, integration, MCP, UI, and 1000-case protocol fuzzer tests
         run: cargo test --locked --all-targets
 
-      - name: Build single-binary release and verify demo, offline verify, and H1-H7 redteam
+      - name: Build single-binary release and verify demo, offline verify, and H1-H10 redteam
         run: |
           cargo build --release --locked
           ls -lh target/release/pactwire

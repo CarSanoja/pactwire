@@ -6,11 +6,11 @@
 
 Please **do not** open a public GitHub issue for cryptographic, protocol, or firewall bypass vulnerabilities.
 
-- Use GitHub **Private Vulnerability Reporting** on `CarSanoja/pactwire` (Security → Advisories → Report a vulnerability).
+- Use GitHub **[Private Vulnerability Reporting](https://github.com/CarSanoja/pactwire/security/advisories/new)** on `CarSanoja/pactwire` (Security → Advisories → Report a vulnerability).
 - Include reproduction steps, exact affected commit/version, and minimal proof-of-concept payload.
 - Initial acknowledgment target: within 48 hours; coordinated disclosure after fix verification.
 
-## Security Guarantees & Cryptographic Scope (`v0.3.0`)
+## Security Guarantees & Cryptographic Scope (`v0.3.x`)
 
 - **Memory safety & RAM zeroization:** `#![forbid(unsafe_code)]` across `src/` and `fuzz/fuzz_targets/`; all secret keys wrapped in `Zeroizing<[u8; 32]>`.
 - **Audited RustCrypto & Dalek primitives only:** `x25519-dalek`, `ed25519-dalek`, `p256`, `chacha20poly1305`, `hkdf`, `scrypt`, `sha2`, `subtle`.
