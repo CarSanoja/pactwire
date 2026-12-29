@@ -5,6 +5,13 @@ All notable changes to Pactwire will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-29
+
+### Changed
+
+- Updated the direct `base64` dependency from 0.22.1 to 0.23.1 ([#2](https://github.com/CarSanoja/pactwire/pull/2)).
+- Updated the Docker build image from Rust 1.95 to Rust 1.100 on Debian Bookworm and kept the image pinned by digest ([#1](https://github.com/CarSanoja/pactwire/pull/1)).
+
 ## [0.3.1] - 2026-12-24
 
 ### Security & Supply-Chain Hardening
